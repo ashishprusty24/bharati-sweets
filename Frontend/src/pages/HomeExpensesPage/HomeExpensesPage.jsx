@@ -74,6 +74,7 @@ const HomeExpensesPage = () => {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
   const [selectedPaymentSource, setSelectedPaymentSource] = useState("home_cash");
+  const [selectedCategory, setSelectedCategory] = useState("other");
   const [ccLoanAccounts, setCcLoanAccounts] = useState([]);
   const [creditCards, setCreditCards] = useState([]);
 
@@ -245,6 +246,7 @@ const HomeExpensesPage = () => {
 
   const isExcludedFromPeriodExpense = (e) =>
     e.category === "home_intake" ||
+    e.category === "staff_salary" ||
     e.category === "cc_loan" ||
     e.paymentSource === "credit_card" ||
     e.paymentSource === "cc_loan";
@@ -326,11 +328,15 @@ const HomeExpensesPage = () => {
   const openEditModal = (expense) => {
     setEditingExpense(expense);
     const pSource = expense.paymentSource || "home_cash";
+    const cat = expense.category || "other";
     setSelectedPaymentSource(pSource);
+    setSelectedCategory(cat);
     const rawLoanId = expense.ccLoanId?._id || expense.ccLoanId;
     const rawCardId = expense.creditCardId?._id || expense.creditCardId;
-    const defaultLoanId = rawLoanId || (pSource === "cc_loan" && ccLoanAccounts.length > 0 ? ccLoanAccounts[0]._id : undefined);
-    const defaultCardId = rawCardId || (pSource === "credit_card" && creditCards.length > 0 ? creditCards[0]._id : undefined);
+    const needsLoan = pSource === "cc_loan" || cat === "cc_loan" || cat === "cc_loan_repayment";
+    const needsCard = pSource === "credit_card" || cat === "credit_card_bill";
+    const defaultLoanId = rawLoanId || (needsLoan && ccLoanAccounts.length > 0 ? ccLoanAccounts[0]._id : undefined);
+    const defaultCardId = rawCardId || (needsCard && creditCards.length > 0 ? creditCards[0]._id : undefined);
 
     form.setFieldsValue({
       ...expense,
@@ -353,6 +359,7 @@ const HomeExpensesPage = () => {
       creditCardId: creditCards.length > 0 ? creditCards[0]._id : undefined,
     });
     setSelectedPaymentSource("home_cash");
+    setSelectedCategory("other");
     setModalVisible(true);
   };
 
@@ -426,7 +433,7 @@ const HomeExpensesPage = () => {
       },
     },
     {
-      title: "Paid From",
+      title: "Debit / Paid From",
       dataIndex: "paymentSource",
       key: "paymentSource",
       width: 150,
@@ -505,7 +512,8 @@ const HomeExpensesPage = () => {
 
   const staffSalarySum = summary?.byCategory?.staff_salary || 0;
   const supplierPaySum = summary?.byCategory?.supplier_payment || 0;
-  const staffPct = totalAmount > 0 ? Math.round((staffSalarySum / totalAmount) * 100) : 0;
+  const staffShareDenom = totalAmount + staffSalarySum;
+  const staffPct = staffShareDenom > 0 ? Math.round((staffSalarySum / staffShareDenom) * 100) : 0;
   const supplierPct = totalAmount > 0 ? Math.round((supplierPaySum / totalAmount) * 100) : 0;
 
   return (
@@ -557,7 +565,7 @@ const HomeExpensesPage = () => {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <Text style={{ color: "#94a3b8", fontWeight: 600, fontSize: 11, letterSpacing: "0.4px" }}>TOTAL PERIOD EXPENSES</Text>
                 {filterCategory === "all" && (
-                  <Tooltip title="Net actual outflow. Excludes credit card/loan borrowings to prevent double-counting when bills/repayments are paid, and excludes home intake.">
+                  <Tooltip title="Net actual outflow. Excludes staff salary (shown separately), credit card/loan borrowings (counted when bills/repayments are paid), and home intake.">
                     <Tag color="purple" style={{ margin: 0, fontSize: 10, borderRadius: 6, padding: "0 4px", fontWeight: 600 }}>Net Outflow</Tag>
                   </Tooltip>
                 )}
@@ -671,7 +679,7 @@ const HomeExpensesPage = () => {
             <div style={{ marginTop: 14 }}>
               <Progress percent={staffPct} strokeColor="#3b82f6" size="small" showInfo={false} />
               <Text style={{ color: "#94a3b8", fontSize: 10, marginTop: 4, display: "block" }}>
-                {staffSalarySum === 0 ? "No salary paid this period" : `${staffPct}% of total expenses`}
+                {staffSalarySum === 0 ? "No salary paid this period" : `${staffPct}% of outflows (excl. from period total)`}
               </Text>
             </div>
           </Card>
@@ -912,7 +920,19 @@ const HomeExpensesPage = () => {
           <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item name="category" label="Category" initialValue="other">
-                <Select placeholder="Select category" style={{ height: 42 }}>
+                <Select
+                  placeholder="Select category"
+                  style={{ height: 42 }}
+                  onChange={(val) => {
+                    setSelectedCategory(val);
+                    if ((val === "cc_loan" || val === "cc_loan_repayment") && !form.getFieldValue("ccLoanId") && ccLoanAccounts.length > 0) {
+                      form.setFieldsValue({ ccLoanId: ccLoanAccounts[0]._id });
+                    }
+                    if (val === "credit_card_bill" && !form.getFieldValue("creditCardId") && creditCards.length > 0) {
+                      form.setFieldsValue({ creditCardId: creditCards[0]._id });
+                    }
+                  }}
+                >
                   {Object.entries(CATEGORY_CONFIG).map(([key, cfg]) => (
                     <Option key={key} value={key}>
                       <Space>{cfg.icon} <span>{cfg.label}</span></Space>
@@ -922,7 +942,7 @@ const HomeExpensesPage = () => {
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
-              <Form.Item name="paymentSource" label="Paid From" rules={[{ required: true }]}>
+              <Form.Item name="paymentSource" label="Debit From / Paid From" rules={[{ required: true }]}>
                 <Select
                   placeholder="Select source"
                   style={{ height: 42 }}
@@ -955,8 +975,8 @@ const HomeExpensesPage = () => {
             </Text>
           </div>
 
-          {/* CC Loan Account Selector — shown only when paymentSource is cc_loan */}
-          {selectedPaymentSource === "cc_loan" && (
+          {/* CC Loan Account Selector — shown when paymentSource is cc_loan or category is cc_loan / cc_loan_repayment */}
+          {(selectedPaymentSource === "cc_loan" || selectedCategory === "cc_loan" || selectedCategory === "cc_loan_repayment") && (
             <Form.Item name="ccLoanId" label="Select CC Loan Account" rules={[{ required: true, message: "Please select a CC Loan account" }]}>
               <Select placeholder="Choose CC Loan account" style={{ height: 42 }}>
                 {ccLoanAccounts.map((acc) => (
@@ -971,8 +991,8 @@ const HomeExpensesPage = () => {
             </Form.Item>
           )}
 
-          {/* Credit Card Selector — shown only when paymentSource is credit_card */}
-          {selectedPaymentSource === "credit_card" && (
+          {/* Credit Card Selector — shown when paymentSource is credit_card or category is credit_card_bill */}
+          {(selectedPaymentSource === "credit_card" || selectedCategory === "credit_card_bill") && (
             <Form.Item name="creditCardId" label="Select Credit Card" rules={[{ required: true, message: "Please select a Credit Card" }]}>
               <Select placeholder="Choose Credit Card" style={{ height: 42 }}>
                 {creditCards.map((card) => (

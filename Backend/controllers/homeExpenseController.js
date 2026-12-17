@@ -56,11 +56,46 @@ const isIntakeCategory = (cat = "") => {
   );
 };
 
+const NON_VENDOR_CATEGORIES = new Set([
+  "personal",
+  "staff_salary",
+  "credit_card_bill",
+  "cc_loan",
+  "cc_loan_repayment",
+  "credit_card",
+]);
+
+const settleCardTransactionsWithPayment = (card, paymentAmount) => {
+  const unappliedCashbacks = (card.cashbacks || []).filter((c) => !c.isApplied);
+  const unappliedSum = unappliedCashbacks.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  let remaining = Number(paymentAmount || 0) + unappliedSum;
+
+  for (const txn of card.transactions || []) {
+    if (!txn.isSettled && remaining > 0) {
+      if (remaining >= txn.amount) {
+        txn.isSettled = true;
+        remaining -= txn.amount;
+      } else {
+        break;
+      }
+    }
+  }
+
+  const totalSettledAmount = Number(paymentAmount || 0) + unappliedSum - remaining;
+  let cashbackConsumed = Math.max(0, totalSettledAmount - Number(paymentAmount || 0));
+  for (const cb of unappliedCashbacks) {
+    if (cashbackConsumed >= cb.amount && cb.amount > 0) {
+      cb.isApplied = true;
+      cashbackConsumed -= cb.amount;
+    }
+  }
+};
+
 const createHomeExpense = (data) => {
   return new Promise(async (resolve, reject) => {
     try {
       // Auto-vendor creation and transaction logging for supplier/named expense items
-      if (data.description && !isIntakeCategory(data.category) && data.category !== "personal" && data.category !== "staff_salary") {
+      if (data.description && !isIntakeCategory(data.category) && !NON_VENDOR_CATEGORIES.has(data.category)) {
         try {
           const vendorName = data.description.trim();
           let vendor = null;
@@ -128,12 +163,14 @@ const createHomeExpense = (data) => {
           const card = cardId ? await CreditCard.findById(cardId) : await CreditCard.findOne();
           if (card) {
             if (data.category === "credit_card_bill") {
+              const billAmount = Number(data.amount) || 0;
               card.billPayments.push({
                 date: data.date ? new Date(data.date) : new Date(),
-                amount: Number(data.amount) || 0,
+                amount: billAmount,
                 paidFrom: data.paymentSource === "bank_account" ? "bank_account" : "home_cash",
                 notes: data.notes || data.description || "Bill payment from Home Expense",
               });
+              settleCardTransactionsWithPayment(card, billAmount);
             } else {
               const expDesc = (data.description || "").trim() || (data.notes || "").trim() || "Card Expense";
               const expNotes = data.notes && data.notes.trim() !== expDesc ? data.notes.trim() : (data.notes || "");
@@ -240,7 +277,7 @@ const updateHomeExpense = (id, data) => {
 
       // If updating vendor info
       const effectiveCat = data.category || oldExp.category;
-      if (data.description && !isIntakeCategory(effectiveCat) && effectiveCat !== "personal" && effectiveCat !== "staff_salary") {
+      if (data.description && !isIntakeCategory(effectiveCat) && !NON_VENDOR_CATEGORIES.has(effectiveCat)) {
         try {
           const vendorName = data.description.trim();
           let vendor = null;
@@ -456,27 +493,46 @@ const updateHomeExpense = (id, data) => {
             ]
           });
           if (oldCard) {
-            const idx = oldCard.transactions.findIndex((t) =>
-              (t.expenseId && String(t.expenseId) === String(oldExp._id)) ||
-              Number(t.amount) === Number(oldExp.amount)
-            );
-            if (idx > -1) {
-              oldCard.transactions.splice(idx, 1);
-              await oldCard.save();
+            if (oldExp.category === "credit_card_bill") {
+              const bpIdx = oldCard.billPayments.findIndex((b) => Number(b.amount) === Number(oldExp.amount));
+              if (bpIdx > -1) {
+                oldCard.billPayments.splice(bpIdx, 1);
+                await oldCard.save();
+              }
+            } else {
+              const idx = oldCard.transactions.findIndex((t) =>
+                (t.expenseId && String(t.expenseId) === String(oldExp._id)) ||
+                Number(t.amount) === Number(oldExp.amount)
+              );
+              if (idx > -1) {
+                oldCard.transactions.splice(idx, 1);
+                await oldCard.save();
+              }
             }
           }
         } else if (!oldIsCC && newIsCC) {
           let newCard = newCardId ? await CreditCard.findById(newCardId) : await CreditCard.findOne();
           if (newCard) {
-            newCard.transactions.push({
-              date: updated.date ? new Date(updated.date) : new Date(),
-              description: expDesc,
-              notes: expNotes,
-              amount: Number(updated.amount) || 0,
-              category: expCat,
-              expenseId: updated._id,
-              isSettled: false,
-            });
+            if (newCategory === "credit_card_bill") {
+              const billAmount = Number(updated.amount) || 0;
+              newCard.billPayments.push({
+                date: updated.date ? new Date(updated.date) : new Date(),
+                amount: billAmount,
+                paidFrom: updated.paymentSource === "bank_account" ? "bank_account" : "home_cash",
+                notes: updated.notes || updated.description || "Bill payment from Home Expense",
+              });
+              settleCardTransactionsWithPayment(newCard, billAmount);
+            } else {
+              newCard.transactions.push({
+                date: updated.date ? new Date(updated.date) : new Date(),
+                description: expDesc,
+                notes: expNotes,
+                amount: Number(updated.amount) || 0,
+                category: expCat,
+                expenseId: updated._id,
+                isSettled: false,
+              });
+            }
             await newCard.save();
           }
         } else if (oldIsCC && newIsCC) {
@@ -514,31 +570,53 @@ const updateHomeExpense = (id, data) => {
           } else {
             let card = oldCard || (newCardId ? await CreditCard.findById(newCardId) : await CreditCard.findOne());
             if (card) {
-              const txn = card.transactions.find((t) =>
-                (t.expenseId && String(t.expenseId) === String(updated._id)) ||
-                (Number(t.amount) === Number(oldExp.amount) &&
-                  (t.description === oldExp.description || dayjs(t.date).isSame(dayjs(oldExp.date), "day")))
-              ) || card.transactions.find((t) => Number(t.amount) === Number(oldExp.amount));
-
-              if (txn) {
-                txn.amount = Number(updated.amount) || 0;
-                txn.description = expDesc;
-                txn.notes = expNotes;
-                txn.category = expCat;
-                txn.expenseId = updated._id;
-                txn.date = updated.date ? new Date(updated.date) : txn.date;
+              if (newCategory === "credit_card_bill") {
+                const bp = card.billPayments.find(
+                  (b) => Number(b.amount) === Number(oldExp.amount) && dayjs(b.date).isSame(dayjs(oldExp.date), "day")
+                ) || card.billPayments.find((b) => Number(b.amount) === Number(oldExp.amount));
+                if (bp) {
+                  bp.amount = Number(updated.amount) || 0;
+                  bp.paidFrom = updated.paymentSource === "bank_account" ? "bank_account" : "home_cash";
+                  bp.notes = updated.notes || updated.description || bp.notes;
+                  bp.date = updated.date ? new Date(updated.date) : bp.date;
+                } else {
+                  const billAmount = Number(updated.amount) || 0;
+                  card.billPayments.push({
+                    date: updated.date ? new Date(updated.date) : new Date(),
+                    amount: billAmount,
+                    paidFrom: updated.paymentSource === "bank_account" ? "bank_account" : "home_cash",
+                    notes: updated.notes || updated.description || "Bill payment from Home Expense",
+                  });
+                  settleCardTransactionsWithPayment(card, billAmount);
+                }
                 await card.save();
               } else {
-                card.transactions.push({
-                  date: updated.date ? new Date(updated.date) : new Date(),
-                  description: expDesc,
-                  notes: expNotes,
-                  amount: Number(updated.amount) || 0,
-                  category: expCat,
-                  expenseId: updated._id,
-                  isSettled: false,
-                });
-                await card.save();
+                const txn = card.transactions.find((t) =>
+                  (t.expenseId && String(t.expenseId) === String(updated._id)) ||
+                  (Number(t.amount) === Number(oldExp.amount) &&
+                    (t.description === oldExp.description || dayjs(t.date).isSame(dayjs(oldExp.date), "day")))
+                ) || card.transactions.find((t) => Number(t.amount) === Number(oldExp.amount));
+
+                if (txn) {
+                  txn.amount = Number(updated.amount) || 0;
+                  txn.description = expDesc;
+                  txn.notes = expNotes;
+                  txn.category = expCat;
+                  txn.expenseId = updated._id;
+                  txn.date = updated.date ? new Date(updated.date) : txn.date;
+                  await card.save();
+                } else {
+                  card.transactions.push({
+                    date: updated.date ? new Date(updated.date) : new Date(),
+                    description: expDesc,
+                    notes: expNotes,
+                    amount: Number(updated.amount) || 0,
+                    category: expCat,
+                    expenseId: updated._id,
+                    isSettled: false,
+                  });
+                  await card.save();
+                }
               }
             }
           }
@@ -725,6 +803,7 @@ const getHomeExpenseSummary = (query = {}) => {
 
       const isExcludedFromNetExpenses = (e) =>
         isIntakeCategory(e.category) ||
+        e.category === "staff_salary" ||
         e.category === "cc_loan" ||
         e.paymentSource === "credit_card" ||
         e.paymentSource === "cc_loan";

@@ -1,5 +1,5 @@
-import React from "react";
-import { Card, Typography, Row, Col, Tag, Button, Table, Space, Progress, Tooltip, Spin, Grid } from "antd";
+import React, { useState, useEffect } from "react";
+import { Card, Typography, Row, Col, Tag, Button, Table, Space, Progress, Tooltip, Spin, Grid, Modal, Input, InputNumber, Select, DatePicker, message } from "antd";
 import {
   FundOutlined,
   PlusOutlined,
@@ -10,12 +10,16 @@ import {
   SafetyCertificateOutlined,
   RiseOutlined,
   CalendarOutlined,
+  PieChartOutlined,
+  DeleteOutlined,
 } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import useFetch from "../../../hooks/useFetch";
+import api from "../../../services/api";
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
+const { Option } = Select;
 const { useBreakpoint } = Grid;
 
 const TYPE_CONFIG = {
@@ -27,11 +31,13 @@ const TYPE_CONFIG = {
   Other: { color: "default", bg: "#f8fafc", text: "#475569", icon: "📋", label: "Other Asset" },
 };
 
+const SIP_CATEGORIES = ["SIP", "Mutual Fund", "Gold SIP", "RD / FD", "PPF / LIC", "Other"];
+
 const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
   const screens = useBreakpoint();
   const isMobile = screens.md === false;
   const navigate = useNavigate();
-  const { data, loading } = useFetch(`/dashboard/investments?${queryStr}`);
+  const { data, loading, refetch } = useFetch(`/dashboard/investments?${queryStr}`);
 
   const periodTotal = Number(data?.periodTotal || 0);
   const allTimeTotal = Number(data?.allTimeTotal || 0);
@@ -40,6 +46,90 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
   const breakdownByType = data?.breakdownByType || [];
   const breakdownByMode = data?.breakdownByMode || { cash: 0, bank: 0 };
   const recentInvestments = data?.recentInvestments || [];
+  const sipMonthlySummary = data?.sipMonthlySummary || [];
+
+  const [selectedSipMonth, setSelectedSipMonth] = useState(dayjs().format("YYYY-MM"));
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [splitMonth, setSplitMonth] = useState(dayjs());
+  const [splitPoolTotal, setSplitPoolTotal] = useState(0);
+  const [splitRows, setSplitRows] = useState([{ name: "", category: "SIP", amount: null, notes: "" }]);
+  const [splitNotes, setSplitNotes] = useState("");
+  const [loadingSplit, setLoadingSplit] = useState(false);
+  const [savingSplit, setSavingSplit] = useState(false);
+
+  useEffect(() => {
+    if (sipMonthlySummary.length > 0 && !sipMonthlySummary.some((m) => m.month === selectedSipMonth)) {
+      setSelectedSipMonth(sipMonthlySummary[0].month);
+    }
+  }, [sipMonthlySummary, selectedSipMonth]);
+
+  const activeMonthSplit = sipMonthlySummary.find((m) => m.month === selectedSipMonth) || {
+    month: selectedSipMonth,
+    poolTotal: 0,
+    allocatedTotal: 0,
+    remainingTotal: 0,
+    allocations: [],
+    notes: "",
+  };
+
+  const loadMonthSplitIntoModal = async (monthDayjs) => {
+    const monthStr = monthDayjs.format("YYYY-MM");
+    setSplitMonth(monthDayjs);
+    setLoadingSplit(true);
+    try {
+      const res = await api.get(`/dashboard/sip-splits?month=${monthStr}`);
+      setSplitPoolTotal(Number(res?.poolTotal || 0));
+      setSplitNotes(res?.notes || "");
+      const existing = res?.allocations || [];
+      setSplitRows(
+        existing.length > 0
+          ? existing.map((a) => ({
+              name: a.name || "",
+              category: a.category || "SIP",
+              amount: Number(a.amount) || 0,
+              notes: a.notes || "",
+            }))
+          : [{ name: "", category: "SIP", amount: null, notes: "" }]
+      );
+    } catch (err) {
+      message.error("Failed to load monthly SIP data");
+    } finally {
+      setLoadingSplit(false);
+    }
+  };
+
+  const openSplitModal = (monthStr = selectedSipMonth) => {
+    const target = monthStr ? dayjs(`${monthStr}-01`) : dayjs();
+    setSplitModalOpen(true);
+    loadMonthSplitIntoModal(target);
+  };
+
+  const handleSaveSplit = async () => {
+    const validRows = splitRows.filter((r) => r.name && r.name.trim() && Number(r.amount) > 0);
+    if (validRows.length === 0) {
+      message.warning("Add at least one SIP plan with a name and amount");
+      return;
+    }
+    setSavingSplit(true);
+    try {
+      await api.post("/dashboard/sip-splits", {
+        month: splitMonth.format("YYYY-MM"),
+        allocations: validRows,
+        notes: splitNotes,
+      });
+      message.success(`SIP split saved for ${splitMonth.format("MMMM YYYY")}`);
+      setSelectedSipMonth(splitMonth.format("YYYY-MM"));
+      setSplitModalOpen(false);
+      refetch();
+    } catch (err) {
+      message.error(err.message || "Failed to save SIP split");
+    } finally {
+      setSavingSplit(false);
+    }
+  };
+
+  const modalAllocatedSum = splitRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const modalRemaining = splitPoolTotal - modalAllocatedSum;
 
   const fmt = (n) => Number(n || 0).toLocaleString("en-IN");
 
@@ -215,28 +305,44 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
           </div>
         </div>
 
-        <Tooltip title="Investments can be added directly via Daily Ledger entries">
+        <Space wrap style={{ alignSelf: isMobile ? "stretch" : "auto" }}>
           <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => navigate("/ledger")}
+            icon={<PieChartOutlined />}
+            onClick={() => openSplitModal(selectedSipMonth)}
             style={{
-              background: "linear-gradient(135deg, #0d9488 0%, #0f766e 100%)",
               borderColor: "#0d9488",
+              color: "#0f766e",
+              background: "#f0fdfa",
               borderRadius: 10,
               fontWeight: 700,
               height: 38,
-              padding: "0 18px",
-              boxShadow: "0 2px 8px rgba(13, 148, 136, 0.2)",
-              alignSelf: isMobile ? "stretch" : "auto",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
+              padding: "0 16px",
             }}
           >
-            Add in Daily Ledger
+            Month-End SIP Split
           </Button>
-        </Tooltip>
+          <Tooltip title="Investments can be added directly via Daily Ledger entries">
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => navigate("/ledger")}
+              style={{
+                background: "linear-gradient(135deg, #0d9488 0%, #0f766e 100%)",
+                borderColor: "#0d9488",
+                borderRadius: 10,
+                fontWeight: 700,
+                height: 38,
+                padding: "0 18px",
+                boxShadow: "0 2px 8px rgba(13, 148, 136, 0.2)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              Add in Daily Ledger
+            </Button>
+          </Tooltip>
+        </Space>
       </div>
 
       {loading ? (
@@ -441,6 +547,96 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
             </div>
           )}
 
+          {/* ─── MONTH-END SIP SPLIT TRACKER ─── */}
+          <div
+            style={{
+              background: "linear-gradient(135deg, #f0fdfa 0%, #ffffff 100%)",
+              border: "1px solid #99f6e4",
+              borderRadius: 14,
+              padding: isMobile ? "12px 14px" : "16px 20px",
+              marginBottom: 18,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+              <div>
+                <Text strong style={{ fontSize: 13, color: "#0f766e", display: "block" }}>
+                  <PieChartOutlined style={{ marginRight: 6 }} />
+                  Month-End SIP Split
+                </Text>
+                <Text type="secondary" style={{ fontSize: 11 }}>
+                  Split your monthly accumulated SIP pool into individual SIP funds at month-end
+                </Text>
+              </div>
+              <Space wrap size={8}>
+                <Select
+                  size="small"
+                  value={selectedSipMonth}
+                  onChange={setSelectedSipMonth}
+                  style={{ minWidth: 140 }}
+                >
+                  {sipMonthlySummary.map((m) => (
+                    <Option key={m.month} value={m.month}>
+                      {dayjs(`${m.month}-01`).format("MMM YYYY")}
+                    </Option>
+                  ))}
+                </Select>
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<PieChartOutlined />}
+                  onClick={() => openSplitModal(selectedSipMonth)}
+                  style={{ background: "#0d9488", borderColor: "#0d9488", borderRadius: 8, fontWeight: 600 }}
+                >
+                  {activeMonthSplit.allocations.length > 0 ? "Edit Split" : "Split Now"}
+                </Button>
+              </Space>
+            </div>
+
+            <Row gutter={[10, 10]} style={{ marginBottom: activeMonthSplit.allocations.length > 0 ? 12 : 0 }}>
+              <Col xs={8}>
+                <div style={{ background: "#ffffff", borderRadius: 10, padding: "8px 10px", border: "1px solid #e2e8f0" }}>
+                  <Text type="secondary" style={{ fontSize: 10, fontWeight: 700, display: "block" }}>MONTHLY SIP POOL</Text>
+                  <Text strong style={{ fontSize: isMobile ? 14 : 16, color: "#0f172a" }}>₹{fmt(activeMonthSplit.poolTotal)}</Text>
+                </div>
+              </Col>
+              <Col xs={8}>
+                <div style={{ background: "#ffffff", borderRadius: 10, padding: "8px 10px", border: "1px solid #a7f3d0" }}>
+                  <Text type="secondary" style={{ fontSize: 10, fontWeight: 700, display: "block" }}>SPLIT ALLOCATED</Text>
+                  <Text strong style={{ fontSize: isMobile ? 14 : 16, color: "#059669" }}>₹{fmt(activeMonthSplit.allocatedTotal)}</Text>
+                </div>
+              </Col>
+              <Col xs={8}>
+                <div style={{ background: "#ffffff", borderRadius: 10, padding: "8px 10px", border: "1px solid #fde68a" }}>
+                  <Text type="secondary" style={{ fontSize: 10, fontWeight: 700, display: "block" }}>UNSPLIT</Text>
+                  <Text strong style={{ fontSize: isMobile ? 14 : 16, color: activeMonthSplit.remainingTotal < 0 ? "#dc2626" : "#d97706" }}>
+                    ₹{fmt(activeMonthSplit.remainingTotal)}
+                  </Text>
+                </div>
+              </Col>
+            </Row>
+
+            {activeMonthSplit.allocations.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {activeMonthSplit.allocations.map((a, idx) => (
+                  <Tag
+                    key={idx}
+                    style={{
+                      background: "#ffffff",
+                      border: "1px solid #99f6e4",
+                      borderRadius: 8,
+                      padding: "4px 10px",
+                      fontSize: 12,
+                      margin: 0,
+                      color: "#0f172a",
+                    }}
+                  >
+                    <strong style={{ color: "#0f766e" }}>{a.name}</strong> ({a.category || "SIP"}): <strong>₹{fmt(a.amount)}</strong>
+                  </Tag>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* ─── RECENT TRANSACTIONS ─── */}
           <div>
             <div
@@ -595,6 +791,146 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
           </div>
         </>
       )}
+
+      {/* ─── MONTH-END SIP SPLIT MODAL ─── */}
+      <Modal
+        title={
+          <Space>
+            <PieChartOutlined style={{ color: "#0d9488", fontSize: 18 }} />
+            <span style={{ fontWeight: 700 }}>Month-End SIP Split</span>
+          </Space>
+        }
+        open={splitModalOpen}
+        onCancel={() => setSplitModalOpen(false)}
+        onOk={handleSaveSplit}
+        confirmLoading={savingSplit}
+        okText="Save SIP Split"
+        okButtonProps={{ style: { background: "#0d9488", borderColor: "#0d9488", fontWeight: 600 } }}
+        width={620}
+        destroyOnClose
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, margin: "12px 0 16px 0", padding: "12px 14px", background: "#f0fdfa", borderRadius: 12, border: "1px solid #99f6e4" }}>
+          <div>
+            <Text type="secondary" style={{ fontSize: 11, display: "block", marginBottom: 4 }}>Select Month</Text>
+            <DatePicker
+              picker="month"
+              value={splitMonth}
+              allowClear={false}
+              onChange={(d) => d && loadMonthSplitIntoModal(d)}
+              format="MMMM YYYY"
+            />
+          </div>
+          <div style={{ display: "flex", gap: 18 }}>
+            <div>
+              <Text type="secondary" style={{ fontSize: 10, fontWeight: 700, display: "block" }}>SIP POOL</Text>
+              <Text strong style={{ fontSize: 16, color: "#0f172a" }}>₹{fmt(splitPoolTotal)}</Text>
+            </div>
+            <div>
+              <Text type="secondary" style={{ fontSize: 10, fontWeight: 700, display: "block" }}>SPLIT</Text>
+              <Text strong style={{ fontSize: 16, color: "#059669" }}>₹{fmt(modalAllocatedSum)}</Text>
+            </div>
+            <div>
+              <Text type="secondary" style={{ fontSize: 10, fontWeight: 700, display: "block" }}>REMAINING</Text>
+              <Text strong style={{ fontSize: 16, color: modalRemaining < 0 ? "#dc2626" : "#d97706" }}>₹{fmt(modalRemaining)}</Text>
+            </div>
+          </div>
+        </div>
+
+        {loadingSplit ? (
+          <div style={{ textAlign: "center", padding: 30 }}><Spin /></div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {splitRows.map((row, idx) => (
+              <Row key={idx} gutter={[8, 8]} align="middle" style={{ background: "#f8fafc", padding: 8, borderRadius: 10, border: "1px solid #e2e8f0" }}>
+                <Col xs={24} sm={9}>
+                  <Input
+                    placeholder="SIP / Fund Name (e.g. HDFC Flexi)"
+                    value={row.name}
+                    onChange={(e) => {
+                      const next = [...splitRows];
+                      next[idx] = { ...next[idx], name: e.target.value };
+                      setSplitRows(next);
+                    }}
+                  />
+                </Col>
+                <Col xs={12} sm={6}>
+                  <Select
+                    value={row.category || "SIP"}
+                    style={{ width: "100%" }}
+                    onChange={(val) => {
+                      const next = [...splitRows];
+                      next[idx] = { ...next[idx], category: val };
+                      setSplitRows(next);
+                    }}
+                  >
+                    {SIP_CATEGORIES.map((c) => (
+                      <Option key={c} value={c}>{c}</Option>
+                    ))}
+                  </Select>
+                </Col>
+                <Col xs={10} sm={7}>
+                  <InputNumber
+                    prefix="₹"
+                    min={0}
+                    placeholder="Amount"
+                    style={{ width: "100%" }}
+                    value={row.amount}
+                    onChange={(val) => {
+                      const next = [...splitRows];
+                      next[idx] = { ...next[idx], amount: val };
+                      setSplitRows(next);
+                    }}
+                  />
+                </Col>
+                <Col xs={2} sm={2} style={{ textAlign: "right" }}>
+                  <Button
+                    type="text"
+                    danger
+                    icon={<DeleteOutlined />}
+                    disabled={splitRows.length === 1}
+                    onClick={() => setSplitRows(splitRows.filter((_, i) => i !== idx))}
+                  />
+                </Col>
+              </Row>
+            ))}
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+              <Button
+                type="dashed"
+                icon={<PlusOutlined />}
+                onClick={() => setSplitRows([...splitRows, { name: "", category: "SIP", amount: null, notes: "" }])}
+              >
+                Add SIP Row
+              </Button>
+              {modalRemaining > 0 && (
+                <Button
+                  size="small"
+                  onClick={() => {
+                    const emptyIdx = splitRows.findIndex((r) => !r.amount);
+                    const next = [...splitRows];
+                    if (emptyIdx > -1) {
+                      next[emptyIdx] = { ...next[emptyIdx], amount: modalRemaining };
+                    } else {
+                      next.push({ name: "Remaining SIP", category: "SIP", amount: modalRemaining, notes: "" });
+                    }
+                    setSplitRows(next);
+                  }}
+                >
+                  Fill Remaining (₹{fmt(modalRemaining)})
+                </Button>
+              )}
+            </div>
+
+            <Input.TextArea
+              rows={2}
+              placeholder="Optional month-end notes..."
+              value={splitNotes}
+              onChange={(e) => setSplitNotes(e.target.value)}
+              style={{ marginTop: 6, borderRadius: 8 }}
+            />
+          </div>
+        )}
+      </Modal>
     </Card>
   );
 };

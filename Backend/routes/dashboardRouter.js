@@ -79,4 +79,23 @@ router.get("/investments", async (req, res) => {
   }
 });
 
+router.get("/sip-splits", async (req, res) => {
+  try {
+    const { month } = req.query;
+    const data = await dashboardController.getSipSplits(month);
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+});
+
+router.post("/sip-splits", async (req, res) => {
+  try {
+    const data = await dashboardController.saveSipSplit(req.body);
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+});
+
 module.exports = router;

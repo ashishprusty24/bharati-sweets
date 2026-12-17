@@ -277,8 +277,10 @@ const addBillPayment = (cardId, paymentData) => {
         notes,
       });
 
-      // Mark unsettled transactions up to the payment amount as settled
-      let remaining = totalAmount;
+      // Mark unsettled transactions up to (payment amount + unapplied cashback) as settled
+      const unappliedCashbacks = (card.cashbacks || []).filter((c) => !c.isApplied);
+      const unappliedSum = unappliedCashbacks.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+      let remaining = totalAmount + unappliedSum;
       for (const txn of card.transactions) {
         if (!txn.isSettled && remaining > 0) {
           if (remaining >= txn.amount) {
@@ -287,6 +289,15 @@ const addBillPayment = (cardId, paymentData) => {
           } else {
             break; // Partial — don't mark as settled
           }
+        }
+      }
+
+      const totalSettledAmount = totalAmount + unappliedSum - remaining;
+      let cashbackConsumed = Math.max(0, totalSettledAmount - totalAmount);
+      for (const cb of unappliedCashbacks) {
+        if (cashbackConsumed >= cb.amount && cb.amount > 0) {
+          cb.isApplied = true;
+          cashbackConsumed -= cb.amount;
         }
       }
 
@@ -316,6 +327,50 @@ const addBillPayment = (cardId, paymentData) => {
   });
 };
 
+// --- Cashback operations ---
+
+const addCashback = (cardId, cashbackData) => {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const card = await CreditCard.findById(cardId);
+      if (!card) return reject({ status: 404, message: "Card not found" });
+
+      const amount = Number(cashbackData.amount) || 0;
+      if (amount <= 0) {
+        return reject({ status: 400, message: "Cashback amount must be greater than 0" });
+      }
+
+      card.cashbacks.push({
+        date: cashbackData.date ? new Date(cashbackData.date) : new Date(),
+        amount,
+        description: (cashbackData.description || "Cashback Credit").trim(),
+        notes: (cashbackData.notes || "").trim(),
+        isApplied: false,
+      });
+
+      await card.save();
+      resolve(card);
+    } catch (err) {
+      reject({ status: 400, message: err.message });
+    }
+  });
+};
+
+const deleteCashback = (cardId, cashbackId) => {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const card = await CreditCard.findById(cardId);
+      if (!card) return reject({ status: 404, message: "Card not found" });
+
+      card.cashbacks.pull(cashbackId);
+      await card.save();
+      resolve(card);
+    } catch (err) {
+      reject({ status: 400, message: err.message });
+    }
+  });
+};
+
 const getCardSummary = () => {
   return new Promise(async (resolve, reject) => {
     try {
@@ -331,11 +386,13 @@ const getCardSummary = () => {
         totalTransactions: card.transactions.length,
         unsettledCount: card.transactions.filter((t) => !t.isSettled).length,
         totalBillPayments: card.billPayments.reduce((s, p) => s + (p.amount || 0), 0),
+        totalCashback: (card.cashbacks || []).reduce((s, c) => s + (c.amount || 0), 0),
       }));
 
       const totalOutstanding = summary.reduce((s, c) => s + c.currentOutstanding, 0);
+      const totalCashback = summary.reduce((s, c) => s + c.totalCashback, 0);
 
-      resolve({ cards: summary, totalOutstanding });
+      resolve({ cards: summary, totalOutstanding, totalCashback });
     } catch (err) {
       reject({ status: 500, message: err.message });
     }
@@ -353,5 +410,7 @@ module.exports = {
   getAllTransactions,
   addBillPayment,
   deleteBillPayment,
+  addCashback,
+  deleteCashback,
   getCardSummary,
 };

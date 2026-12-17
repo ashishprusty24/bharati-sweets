@@ -118,4 +118,26 @@ router.delete("/:id/bill-payments/:pId", async (req, res) => {
   }
 });
 
+// --- Cashback endpoints ---
+
+// POST /api/credit-cards/:id/cashbacks — record a cashback credit
+router.post("/:id/cashbacks", async (req, res) => {
+  try {
+    const card = await creditCardController.addCashback(req.params.id, req.body);
+    res.status(201).json(card);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+});
+
+// DELETE /api/credit-cards/:id/cashbacks/:cbId — delete a cashback entry
+router.delete("/:id/cashbacks/:cbId", async (req, res) => {
+  try {
+    const card = await creditCardController.deleteCashback(req.params.id, req.params.cbId);
+    res.json(card);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+});
+
 module.exports = router;

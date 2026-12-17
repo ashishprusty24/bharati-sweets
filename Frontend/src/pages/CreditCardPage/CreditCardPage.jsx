@@ -7,7 +7,7 @@ import {
 import {
   PlusOutlined, DeleteOutlined, CreditCardOutlined, DollarOutlined,
   WalletOutlined, BankOutlined, CheckCircleOutlined, ClockCircleOutlined,
-  EditOutlined
+  EditOutlined, GiftOutlined
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import api from "../../services/api";
@@ -65,6 +65,11 @@ const CreditCardPage = () => {
   const [billModalVisible, setBillModalVisible] = useState(false);
   const [billCardId, setBillCardId] = useState(null);
   const [billForm] = Form.useForm();
+
+  // Cashback Modal
+  const [cashbackModalVisible, setCashbackModalVisible] = useState(false);
+  const [cashbackCardId, setCashbackCardId] = useState(null);
+  const [cashbackForm] = Form.useForm();
 
   const fetchCards = async () => {
     setLoading(true);
@@ -195,6 +200,38 @@ const CreditCardPage = () => {
     }
   };
 
+  // --- Cashback ---
+  const handleCashbackSubmit = async () => {
+    if (submitting) return;
+    try {
+      const values = await cashbackForm.validateFields();
+      setSubmitting(true);
+      const payload = { ...values, date: values.date.format("YYYY-MM-DD") };
+      await api.post(`/credit-cards/${cashbackCardId}/cashbacks`, payload);
+      message.success("Cashback added & outstanding adjusted");
+      setCashbackModalVisible(false);
+      cashbackForm.resetFields();
+      fetchCards();
+      fetchSummary();
+    } catch (err) {
+      if (err.errorFields) return;
+      message.error(err.response?.data?.message || "Failed to record cashback");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteCashback = async (cardId, cbId) => {
+    try {
+      await api.delete(`/credit-cards/${cardId}/cashbacks/${cbId}`);
+      message.success("Cashback entry deleted");
+      fetchCards();
+      fetchSummary();
+    } catch (err) {
+      message.error("Failed to delete cashback entry");
+    }
+  };
+
   const openAddTxnModal = (cardId) => {
     setSelectedCardId(cardId);
     txnForm.resetFields();
@@ -209,7 +246,15 @@ const CreditCardPage = () => {
     setBillModalVisible(true);
   };
 
+  const openCashbackModal = (cardId) => {
+    setCashbackCardId(cardId);
+    cashbackForm.resetFields();
+    cashbackForm.setFieldsValue({ date: dayjs(), description: "Card Cashback" });
+    setCashbackModalVisible(true);
+  };
+
   const totalOutstanding = summary?.totalOutstanding || 0;
+  const totalCashback = summary?.totalCashback || 0;
 
   // Flatten all transactions for the overview tab
   const allCardTransactions = cards.flatMap((card) =>
@@ -226,7 +271,7 @@ const CreditCardPage = () => {
     <>
       {/* Summary Cards */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-        <Col xs={24} sm={12} md={8}>
+        <Col xs={24} sm={12} md={6}>
           <Card bordered={false} style={{ borderRadius: 16, borderLeft: "4px solid #ef4444", background: "#ffffff", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
             <Statistic
               title={<Text type="secondary" style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase" }}>Total Outstanding</Text>}
@@ -236,7 +281,7 @@ const CreditCardPage = () => {
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} md={8}>
+        <Col xs={24} sm={12} md={6}>
           <Card bordered={false} style={{ borderRadius: 16, borderLeft: "4px solid #3b82f6", background: "#ffffff", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
             <Statistic
               title={<Text type="secondary" style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase" }}>Total Cards</Text>}
@@ -245,13 +290,23 @@ const CreditCardPage = () => {
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} md={8}>
+        <Col xs={24} sm={12} md={6}>
           <Card bordered={false} style={{ borderRadius: 16, borderLeft: "4px solid #10b981", background: "#ffffff", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
             <Statistic
               title={<Text type="secondary" style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase" }}>Total Bills Paid</Text>}
               value={summary?.cards?.reduce((s, c) => s + (c.totalBillPayments || 0), 0) || 0}
               prefix="₹"
               valueStyle={{ color: "#10b981", fontWeight: 700, fontSize: 24 }}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} md={6}>
+          <Card bordered={false} style={{ borderRadius: 16, borderLeft: "4px solid #f59e0b", background: "#ffffff", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
+            <Statistic
+              title={<Text type="secondary" style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase" }}>Total Cashback</Text>}
+              value={totalCashback}
+              prefix="₹"
+              valueStyle={{ color: "#d97706", fontWeight: 700, fontSize: 24 }}
             />
           </Card>
         </Col>
@@ -309,9 +364,16 @@ const CreditCardPage = () => {
                   </div>
 
                   {/* Outstanding */}
-                  <div style={{ marginBottom: 12 }}>
-                    <Text style={{ color: "rgba(255,255,255,0.6)", fontSize: 11, fontWeight: 600 }}>Outstanding</Text>
-                    <Title level={3} style={{ margin: 0, color: "white" }}>₹{outstanding.toLocaleString("en-IN")}</Title>
+                  <div style={{ marginBottom: 12, display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 8 }}>
+                    <div>
+                      <Text style={{ color: "rgba(255,255,255,0.6)", fontSize: 11, fontWeight: 600 }}>Outstanding</Text>
+                      <Title level={3} style={{ margin: 0, color: "white" }}>₹{outstanding.toLocaleString("en-IN")}</Title>
+                    </div>
+                    {(card.totalCashback || 0) > 0 && (
+                      <Tag style={{ background: "rgba(251, 191, 36, 0.2)", border: "1px solid rgba(251, 191, 36, 0.5)", color: "#fde68a", borderRadius: 8, margin: 0, fontWeight: 600, fontSize: 11 }}>
+                        🎁 Cashback: ₹{Number(card.totalCashback).toLocaleString("en-IN")}
+                      </Tag>
+                    )}
                   </div>
 
                   {/* Utilization */}
@@ -345,6 +407,10 @@ const CreditCardPage = () => {
                     <Button size="small" type="primary" ghost style={{ borderColor: "rgba(255,255,255,0.4)", color: "white", borderRadius: 6, fontSize: 11 }}
                       onClick={() => openBillModal(card._id)}>
                       Pay Bill
+                    </Button>
+                    <Button size="small" type="primary" ghost style={{ borderColor: "rgba(251,191,36,0.5)", color: "#fde68a", borderRadius: 6, fontSize: 11 }}
+                      onClick={() => openCashbackModal(card._id)}>
+                      + Cashback
                     </Button>
                     <Badge count={unsettled} size="small" offset={[-2, 0]}>
                       <Button size="small" type="primary" ghost style={{ borderColor: "rgba(255,255,255,0.4)", color: "white", borderRadius: 6, fontSize: 11 }}
@@ -563,6 +629,49 @@ const CreditCardPage = () => {
 
     const sortedTxns = [...(card.transactions || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
     const sortedBills = [...(card.billPayments || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const sortedCashbacks = [...(card.cashbacks || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const cashbackColumns = [
+      {
+        title: "Date",
+        dataIndex: "date",
+        width: 110,
+        render: (d) => dayjs(d).format("DD MMM YY"),
+      },
+      {
+        title: "Description",
+        dataIndex: "description",
+        render: (text) => <Text strong style={{ color: "#1e293b" }}>{text || "Cashback Credit"}</Text>,
+      },
+      {
+        title: "Amount",
+        dataIndex: "amount",
+        width: 130,
+        render: (amt) => <Text strong style={{ color: "#d97706" }}>+₹{Number(amt).toLocaleString("en-IN")}</Text>,
+      },
+      {
+        title: "Status",
+        dataIndex: "isApplied",
+        width: 120,
+        render: (applied) => applied
+          ? <Tag color="success">Applied to Bill</Tag>
+          : <Tag color="gold">Active Credit</Tag>,
+      },
+      {
+        title: "Notes",
+        dataIndex: "notes",
+        ellipsis: true,
+      },
+      {
+        title: "",
+        width: 50,
+        render: (_, record) => (
+          <Popconfirm title="Delete this cashback entry?" onConfirm={() => handleDeleteCashback(card._id, record._id)}>
+            <Button type="text" danger icon={<DeleteOutlined />} size="small" />
+          </Popconfirm>
+        ),
+      },
+    ];
 
     return (
       <>
@@ -571,14 +680,20 @@ const CreditCardPage = () => {
             <Title level={4} style={{ margin: 0 }}>
               {card.cardName} <Text type="secondary" style={{ fontFamily: "monospace" }}>•••• {card.last4Digits}</Text>
             </Title>
-            <Text type="secondary">Outstanding: <Text strong style={{ color: "#ef4444" }}>₹{(card.currentOutstanding || 0).toLocaleString("en-IN")}</Text></Text>
+            <Space size={16} wrap>
+              <Text type="secondary">Outstanding: <Text strong style={{ color: "#ef4444" }}>₹{(card.currentOutstanding || 0).toLocaleString("en-IN")}</Text></Text>
+              <Text type="secondary">Total Cashback: <Text strong style={{ color: "#d97706" }}>₹{(card.totalCashback || 0).toLocaleString("en-IN")}</Text></Text>
+            </Space>
           </div>
-          <Space>
+          <Space wrap>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => openAddTxnModal(card._id)} style={{ borderRadius: 8 }}>
               Add Transaction
             </Button>
             <Button icon={<DollarOutlined />} onClick={() => openBillModal(card._id)} style={{ borderRadius: 8 }}>
               Pay Bill
+            </Button>
+            <Button icon={<GiftOutlined />} onClick={() => openCashbackModal(card._id)} style={{ borderRadius: 8, color: "#b45309", borderColor: "#fcd34d", background: "#fffbeb" }}>
+              Add Cashback
             </Button>
           </Space>
         </div>
@@ -592,12 +707,21 @@ const CreditCardPage = () => {
           </div>
         </Card>
 
-        <Card bordered={false} className="glass-card" style={{ borderRadius: 16 }}
+        <Card bordered={false} className="glass-card" style={{ borderRadius: 16, marginBottom: 20 }}
           title={<Title level={5} style={{ margin: 0 }}>Bill Payments ({sortedBills.length})</Title>}>
           <div className="responsive-table-container">
             <Table dataSource={sortedBills} columns={billColumns} rowKey="_id" size="small"
               scroll={{ x: 600 }}
               pagination={{ pageSize: 10 }} locale={{ emptyText: <Empty description="No bill payments" /> }} />
+          </div>
+        </Card>
+
+        <Card bordered={false} style={{ borderRadius: 16 }}
+          title={<Title level={5} style={{ margin: 0 }}>🎁 Cashbacks & Rewards ({sortedCashbacks.length})</Title>}>
+          <div className="responsive-table-container">
+            <Table dataSource={sortedCashbacks} columns={cashbackColumns} rowKey="_id" size="small"
+              scroll={{ x: 600 }}
+              pagination={{ pageSize: 10 }} locale={{ emptyText: <Empty description="No cashback entries recorded" /> }} />
           </div>
         </Card>
       </>
@@ -773,6 +897,50 @@ const CreditCardPage = () => {
           </Form.Item>
           <Form.Item name="notes" label="Notes (Optional)">
             <Input.TextArea rows={2} placeholder="e.g., July bill payment" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Cashback Modal */}
+      <Modal
+        title={
+          <Space>
+            <GiftOutlined style={{ color: "#d97706" }} />
+            <span>Add Credit Card Cashback</span>
+          </Space>
+        }
+        open={cashbackModalVisible}
+        onCancel={() => setCashbackModalVisible(false)}
+        onOk={handleCashbackSubmit}
+        confirmLoading={submitting}
+        okText="Save Cashback"
+        okButtonProps={{ loading: submitting, style: { background: "#d97706", borderColor: "#d97706" } }}
+        width={480}
+        destroyOnClose
+      >
+        <div style={{ background: "#fffbeb", border: "1px solid #fde68a", padding: "8px 12px", borderRadius: 8, marginTop: 12, marginBottom: 14 }}>
+          <Text style={{ fontSize: 12, color: "#92400e" }}>
+            Cashback reduces this card's outstanding balance as a statement credit without deducting Home Cash or Bank Account.
+          </Text>
+        </div>
+        <Form form={cashbackForm} layout="vertical">
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item name="date" label="Cashback Date" rules={[{ required: true }]}>
+                <DatePicker style={{ width: "100%" }} format="DD MMM YYYY" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="amount" label="Cashback Amount (₹)" rules={[{ required: true, message: "Enter cashback amount" }]}>
+                <InputNumber style={{ width: "100%" }} min={1} prefix="₹" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="description" label="Cashback Source / Description" rules={[{ required: true }]}>
+            <Input placeholder="e.g., 5% Amazon Pay Cashback, Statement Reward Credit" />
+          </Form.Item>
+          <Form.Item name="notes" label="Notes (Optional)">
+            <Input.TextArea rows={2} placeholder="e.g., Reward points redeemed or monthly cashback" />
           </Form.Item>
         </Form>
       </Modal>

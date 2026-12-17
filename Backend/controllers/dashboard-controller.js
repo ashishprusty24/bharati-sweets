@@ -8,6 +8,7 @@ const CreditCard = require("../models/CreditCard");
 const CCLoan = require("../models/CCLoan");
 const RegularOrder = require("../models/RegularOrder");
 const HomeIntakeSetting = require("../models/HomeIntakeSetting");
+const SipSplit = require("../models/SipSplit");
 const dayjs = require("dayjs");
 
 const calculateLedgerSales = (ledger) => {
@@ -93,9 +94,9 @@ const getSummaryData = async (period = "from_corrected", customStartDate, custom
   try {
     const { startDate, endDate } = await getDateRange(period, customStartDate, customEndDate);
 
-    // Event sales
+    // Event sales (exclude cancelled orders)
     const [eventSalesData] = await EventOrder.aggregate([
-      { $match: { orderStatus: { $in: ["delivered", "confirmed", "ready", "pending"] }, deliveryDate: { $gte: startDate, $lte: endDate } } },
+      { $match: { orderStatus: { $ne: "cancelled" }, deliveryDate: { $gte: startDate, $lte: endDate } } },
       { $group: { _id: null, total: { $sum: "$totalAmount" }, paid: { $sum: "$paidAmount" } } }
     ]);
 
@@ -103,7 +104,9 @@ const getSummaryData = async (period = "from_corrected", customStartDate, custom
     const ledgers = await DailyLedger.find({ date: { $gte: startDate, $lte: endDate } });
     const ledgerSalesTotal = ledgers.reduce((sum, l) => sum + calculateLedgerSales(l), 0);
 
-    const totalSales = (eventSalesData?.total || 0) + ledgerSalesTotal;
+    const counterSalesTotal = ledgerSalesTotal;
+    const eventSalesTotal = eventSalesData?.total || 0;
+    const totalSales = eventSalesTotal + counterSalesTotal;
 
     // Shop Expenses — from DailyLedger items (and legacy Expense model if any)
     const isCCItem = (i) =>
@@ -292,6 +295,8 @@ const getSummaryData = async (period = "from_corrected", customStartDate, custom
 
     return {
       totalSales,
+      counterSales: counterSalesTotal,
+      eventSales: eventSalesTotal,
       totalExpenses,
       netProfit,
       cashInHand,
@@ -315,7 +320,7 @@ const getSalesData = async (period = "from_corrected", customStartDate, customEn
     const groupFormat = isMonthly ? "%Y-%m" : "%Y-%m-%d";
 
     const eventSales = await EventOrder.aggregate([
-      { $match: { deliveryDate: { $gte: startDate, $lte: endDate } } },
+      { $match: { orderStatus: { $ne: "cancelled" }, deliveryDate: { $gte: startDate, $lte: endDate } } },
       {
         $group: {
           _id: { $dateToString: { format: groupFormat, date: "$deliveryDate" } },
@@ -334,7 +339,14 @@ const getSalesData = async (period = "from_corrected", customStartDate, customEn
     });
 
     const salesMap = {};
-    [...eventSales, ...ledgerSales].forEach(sale => {
+    const counterMap = {};
+    const eventMap = {};
+    eventSales.forEach(sale => {
+      eventMap[sale._id] = (eventMap[sale._id] || 0) + sale.amount;
+      salesMap[sale._id] = (salesMap[sale._id] || 0) + sale.amount;
+    });
+    ledgerSales.forEach(sale => {
+      counterMap[sale._id] = (counterMap[sale._id] || 0) + sale.amount;
       salesMap[sale._id] = (salesMap[sale._id] || 0) + sale.amount;
     });
 
@@ -346,7 +358,9 @@ const getSalesData = async (period = "from_corrected", customStartDate, customEn
         const monthStr = curr.toISOString().split("-").slice(0, 2).join("-");
         salesData.push({
           date: monthStr,
-          amount: salesMap[monthStr] || 0
+          amount: salesMap[monthStr] || 0,
+          counterSales: counterMap[monthStr] || 0,
+          eventSales: eventMap[monthStr] || 0,
         });
         curr.setMonth(curr.getMonth() + 1);
       }
@@ -359,7 +373,9 @@ const getSalesData = async (period = "from_corrected", customStartDate, customEn
         const dateStr = curr.toISOString().split("T")[0];
         salesData.push({
           date: dateStr,
-          amount: salesMap[dateStr] || 0
+          amount: salesMap[dateStr] || 0,
+          counterSales: counterMap[dateStr] || 0,
+          eventSales: eventMap[dateStr] || 0,
         });
         curr.setDate(curr.getDate() + 1);
       }
@@ -557,6 +573,60 @@ const getUpcomingReminders = async () => {
   }
 };
 
+const extractInvestmentsFromLedgers = (ledgerList = []) => {
+  const list = [];
+  for (const l of ledgerList) {
+    const dateStr = l.date ? dayjs(l.date).format("YYYY-MM-DD") : "";
+    const seenInLedger = new Set();
+
+    // 1. From ledger items (type === "investment")
+    (l.items || []).forEach((item) => {
+      if (item.type === "investment" && Number(item.amount) > 0) {
+        const desc = item.description ? item.description.trim() : "Investment";
+        let invType = "Other";
+        if (/fd|fixed deposit/i.test(desc)) invType = "FD";
+        else if (/mutual fund|mf/i.test(desc)) invType = "Mutual Fund";
+        else if (/sip/i.test(desc)) invType = "SIP";
+        else if (/gold/i.test(desc)) invType = "Gold";
+        else if (/ppf|lic/i.test(desc)) invType = "PPF / LIC";
+
+        const key = `${desc.toLowerCase()}_${Number(item.amount)}`;
+        seenInLedger.add(key);
+
+        list.push({
+          id: item._id ? item._id.toString() : `${dateStr}_${Math.random()}`,
+          date: dateStr,
+          name: desc,
+          amount: Number(item.amount),
+          type: invType,
+          paymentMode: item.paymentMode || "cash",
+          notes: `Daily Ledger entry (${item.paymentMode || "cash"})`,
+        });
+      }
+    });
+
+    // 2. Also check l.investments for any entries not captured in items
+    (l.investments || []).forEach((inv) => {
+      if (Number(inv.amount) > 0 && inv.name) {
+        const key = `${inv.name.trim().toLowerCase()}_${Number(inv.amount)}`;
+        if (!seenInLedger.has(key)) {
+          seenInLedger.add(key);
+          list.push({
+            id: inv._id ? inv._id.toString() : `${dateStr}_${Math.random()}`,
+            date: dateStr,
+            name: inv.name.trim(),
+            amount: Number(inv.amount),
+            type: inv.type || "SIP",
+            paymentMode: "bank",
+            notes: inv.notes || "Recorded in Daily Ledger",
+          });
+        }
+      }
+    });
+  }
+  return list;
+};
+
 const getInvestmentsData = async (period = "from_corrected", customStartDate, customEndDate) => {
   try {
     const { startDate, endDate } = await getDateRange(period, customStartDate, customEndDate);
@@ -567,63 +637,8 @@ const getInvestmentsData = async (period = "from_corrected", customStartDate, cu
     // 2. Fetch all ledgers for lifetime/all-time stats
     const allLedgers = await DailyLedger.find().sort({ date: -1 });
 
-    const extractInvestments = (ledgerList) => {
-      const list = [];
-      for (const l of ledgerList) {
-        const dateStr = l.date ? dayjs(l.date).format("YYYY-MM-DD") : "";
-        const seenInLedger = new Set();
-
-        // 1. From ledger items (type === "investment")
-        (l.items || []).forEach((item) => {
-          if (item.type === "investment" && Number(item.amount) > 0) {
-            const desc = item.description ? item.description.trim() : "Investment";
-            let invType = "SIP";
-            if (/fd|fixed deposit/i.test(desc)) invType = "FD";
-            else if (/mutual fund|mf/i.test(desc)) invType = "Mutual Fund";
-            else if (/sip/i.test(desc)) invType = "SIP";
-            else if (/gold/i.test(desc)) invType = "Gold";
-            else if (/ppf|lic/i.test(desc)) invType = "PPF / LIC";
-            else invType = "Other";
-
-            const key = `${desc.toLowerCase()}_${Number(item.amount)}`;
-            seenInLedger.add(key);
-
-            list.push({
-              id: item._id ? item._id.toString() : `${dateStr}_${Math.random()}`,
-              date: dateStr,
-              name: desc,
-              amount: Number(item.amount),
-              type: invType,
-              paymentMode: item.paymentMode || "cash",
-              notes: `Daily Ledger entry (${item.paymentMode || "cash"})`,
-            });
-          }
-        });
-
-        // 2. Also check l.investments for any entries not captured in items
-        (l.investments || []).forEach((inv) => {
-          if (Number(inv.amount) > 0 && inv.name) {
-            const key = `${inv.name.trim().toLowerCase()}_${Number(inv.amount)}`;
-            if (!seenInLedger.has(key)) {
-              seenInLedger.add(key);
-              list.push({
-                id: inv._id ? inv._id.toString() : `${dateStr}_${Math.random()}`,
-                date: dateStr,
-                name: inv.name.trim(),
-                amount: Number(inv.amount),
-                type: inv.type || "SIP",
-                paymentMode: "bank",
-                notes: inv.notes || "Recorded in Daily Ledger",
-              });
-            }
-          }
-        });
-      }
-      return list;
-    };
-
-    const periodInvestments = extractInvestments(ledgers);
-    const allInvestments = extractInvestments(allLedgers);
+    const periodInvestments = extractInvestmentsFromLedgers(ledgers);
+    const allInvestments = extractInvestmentsFromLedgers(allLedgers);
 
     const periodTotal = periodInvestments.reduce((s, i) => s + i.amount, 0);
     const allTimeTotal = allInvestments.reduce((s, i) => s + i.amount, 0);
@@ -652,6 +667,42 @@ const getInvestmentsData = async (period = "from_corrected", customStartDate, cu
       .sort((a, b) => new Date(b.date) - new Date(a.date))
       .slice(0, 10);
 
+    // Build month-end SIP pool & split summary across all months with SIPs or saved splits
+    const sipByMonth = {};
+    allInvestments
+      .filter((i) => i.type === "SIP")
+      .forEach((i) => {
+        const monthKey = i.date ? i.date.slice(0, 7) : "";
+        if (monthKey) {
+          sipByMonth[monthKey] = (sipByMonth[monthKey] || 0) + (Number(i.amount) || 0);
+        }
+      });
+
+    const savedSplits = await SipSplit.find().sort({ month: -1 });
+    const splitByMonth = {};
+    savedSplits.forEach((s) => {
+      splitByMonth[s.month] = s;
+    });
+
+    const allMonths = Array.from(
+      new Set([...Object.keys(sipByMonth), ...Object.keys(splitByMonth), dayjs().format("YYYY-MM")])
+    ).sort((a, b) => (a < b ? 1 : -1));
+
+    const sipMonthlySummary = allMonths.map((month) => {
+      const poolTotal = sipByMonth[month] || 0;
+      const doc = splitByMonth[month];
+      const allocations = doc?.allocations || [];
+      const allocatedTotal = allocations.reduce((s, a) => s + (Number(a.amount) || 0), 0);
+      return {
+        month,
+        poolTotal,
+        allocatedTotal,
+        remainingTotal: poolTotal - allocatedTotal,
+        allocations,
+        notes: doc?.notes || "",
+      };
+    });
+
     return {
       periodTotal,
       allTimeTotal,
@@ -660,9 +711,72 @@ const getInvestmentsData = async (period = "from_corrected", customStartDate, cu
       breakdownByType,
       breakdownByMode: modeMap,
       recentInvestments,
+      sipMonthlySummary,
     };
   } catch (err) {
     throw { status: 500, message: err.message };
+  }
+};
+
+const getSipSplits = async (month) => {
+  try {
+    const allLedgers = await DailyLedger.find().sort({ date: -1 });
+    const allInvestments = extractInvestmentsFromLedgers(allLedgers);
+    const sipByMonth = {};
+    allInvestments
+      .filter((i) => i.type === "SIP")
+      .forEach((i) => {
+        const monthKey = i.date ? i.date.slice(0, 7) : "";
+        if (monthKey) {
+          sipByMonth[monthKey] = (sipByMonth[monthKey] || 0) + (Number(i.amount) || 0);
+        }
+      });
+
+    if (month) {
+      const doc = await SipSplit.findOne({ month });
+      const poolTotal = sipByMonth[month] || 0;
+      const allocations = doc?.allocations || [];
+      const allocatedTotal = allocations.reduce((s, a) => s + (Number(a.amount) || 0), 0);
+      return {
+        month,
+        poolTotal,
+        allocatedTotal,
+        remainingTotal: poolTotal - allocatedTotal,
+        allocations,
+        notes: doc?.notes || "",
+      };
+    }
+
+    const docs = await SipSplit.find().sort({ month: -1 });
+    return docs;
+  } catch (err) {
+    throw { status: 500, message: err.message };
+  }
+};
+
+const saveSipSplit = async (payload = {}) => {
+  try {
+    const month = String(payload.month || "").trim();
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      throw { status: 400, message: "Valid month (YYYY-MM) is required" };
+    }
+    const allocations = (payload.allocations || [])
+      .filter((a) => a && a.name && String(a.name).trim() && Number(a.amount) > 0)
+      .map((a) => ({
+        name: String(a.name).trim(),
+        amount: Number(a.amount),
+        category: a.category || "SIP",
+        notes: a.notes ? String(a.notes).trim() : "",
+      }));
+
+    const doc = await SipSplit.findOneAndUpdate(
+      { month },
+      { month, allocations, notes: payload.notes || "" },
+      { upsert: true, new: true, runValidators: true }
+    );
+    return doc;
+  } catch (err) {
+    throw { status: err.status || 400, message: err.message };
   }
 };
 
@@ -685,4 +799,6 @@ module.exports = {
   getUpcomingReminders,
   getFinancialHealthData,
   getInvestmentsData,
+  getSipSplits,
+  saveSipSplit,
 };

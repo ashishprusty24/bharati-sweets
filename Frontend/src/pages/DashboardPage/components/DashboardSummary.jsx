@@ -63,6 +63,10 @@ const DashboardSummary = ({ queryStr = "period=30d" }) => {
       title: "Total Revenue", 
       value: `₹${(summary?.totalSales || 0).toLocaleString("en-IN")}`, 
       subtitle: "Ledger Counter + Event Sales",
+      split: [
+        { label: "Counter", amount: summary?.counterSales || 0, color: "#10b981" },
+        { label: "Event", amount: summary?.eventSales || 0, color: "#3b82f6" },
+      ],
       icon: <DollarOutlined />, 
       boxBg: "#f3e8ff",
       iconColor: "#8b5cf6",
@@ -149,6 +153,27 @@ const DashboardSummary = ({ queryStr = "period=30d" }) => {
               <Text style={{ color: "#94a3b8", fontSize: 10, marginTop: 2, display: "block", lineHeight: 1.2 }}>
                 {item.subtitle}
               </Text>
+              {item.split && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                  {item.split.map((s) => (
+                    <span
+                      key={s.label}
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: s.color,
+                        background: `${s.color}14`,
+                        border: `1px solid ${s.color}30`,
+                        borderRadius: 6,
+                        padding: "1px 6px",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {s.label}: ₹{Number(s.amount || 0).toLocaleString("en-IN")}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Bottom Sparkline */}

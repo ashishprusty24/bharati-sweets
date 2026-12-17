@@ -24,15 +24,19 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
   }) || ["Apr 21", "Apr 26", "May 01", "May 06", "May 11", "May 16", "May 21"];
 
   const currentValues = salesData?.map(item => item.amount) || [45000, 52000, 48000, 68540, 54000, 72000, 65000];
+  const counterValues = salesData?.map(item => item.counterSales ?? 0) || [];
+  const eventValues = salesData?.map(item => item.eventSales ?? 0) || [];
   const previousValues = compMode === "none" ? [] : currentValues.map(v => Math.round(v * 0.82));
 
   const totalRev = currentValues.reduce((a, b) => a + b, 0);
+  const totalCounterRev = counterValues.reduce((a, b) => a + b, 0);
+  const totalEventRev = eventValues.reduce((a, b) => a + b, 0);
   const dailyAvg = Math.round(totalRev / Math.max(1, currentValues.length));
   const highestDayVal = Math.max(...currentValues, 0);
 
   const seriesData = [
     {
-      name: "This Period",
+      name: "Total Revenue",
       type: "line",
       smooth: true,
       symbol: "none",
@@ -49,6 +53,24 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
       },
       data: currentValues,
     },
+    ...(salesData ? [
+      {
+        name: "Counter Sales",
+        type: "line",
+        smooth: true,
+        symbol: "none",
+        lineStyle: { width: 2, color: "#10b981" },
+        data: counterValues,
+      },
+      {
+        name: "Event Orders",
+        type: "line",
+        smooth: true,
+        symbol: "none",
+        lineStyle: { width: 2, color: "#3b82f6" },
+        data: eventValues,
+      },
+    ] : []),
   ];
 
   if (compMode !== "none") {
@@ -62,6 +84,12 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
     });
   }
 
+  const legendNames = [
+    "Total Revenue",
+    ...(salesData ? ["Counter Sales", "Event Orders"] : []),
+    ...(compMode === "none" ? [] : [compMode === "prev_year" ? "Previous Year" : "Previous Period"]),
+  ];
+
   const option = {
     backgroundColor: "transparent",
     tooltip: {
@@ -74,7 +102,7 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
       textStyle: { color: "#1e293b" }
     },
     legend: {
-      data: compMode === "none" ? ["This Period"] : ["This Period", compMode === "prev_year" ? "Previous Year" : "Previous Period"],
+      data: legendNames,
       right: 0,
       top: 0,
       icon: "circle",
@@ -115,6 +143,12 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
             </Title>
             <Tag color="purple" style={{ borderRadius: 12, fontWeight: 600, border: "none", background: "#f3e8ff", color: "#8b5cf6", fontSize: 11, whiteSpace: "nowrap" }}>
               <ArrowUpOutlined /> Total Revenue
+            </Tag>
+            <Tag style={{ borderRadius: 12, fontWeight: 600, border: "1px solid #a7f3d0", background: "#ecfdf5", color: "#059669", fontSize: 11, whiteSpace: "nowrap" }}>
+              Counter: ₹{totalCounterRev.toLocaleString("en-IN")}
+            </Tag>
+            <Tag style={{ borderRadius: 12, fontWeight: 600, border: "1px solid #bfdbfe", background: "#eff6ff", color: "#2563eb", fontSize: 11, whiteSpace: "nowrap" }}>
+              Event: ₹{totalEventRev.toLocaleString("en-IN")}
             </Tag>
           </div>
         </div>

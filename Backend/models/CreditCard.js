@@ -24,6 +24,14 @@ const billPaymentSchema = new mongoose.Schema({
   notes: { type: String, default: "" },
 });
 
+const cashbackSchema = new mongoose.Schema({
+  date: { type: Date, required: true },
+  amount: { type: Number, required: true },
+  description: { type: String, default: "Cashback Credit" },
+  notes: { type: String, default: "" },
+  isApplied: { type: Boolean, default: false },
+});
+
 const creditCardSchema = new mongoose.Schema(
   {
     cardName: { type: String, required: true },
@@ -36,15 +44,24 @@ const creditCardSchema = new mongoose.Schema(
     creditLimit: { type: Number, default: 0 },
     transactions: [transactionSchema],
     billPayments: [billPaymentSchema],
+    cashbacks: [cashbackSchema],
   },
   { timestamps: true }
 );
 
-// Virtual: current outstanding = sum of unsettled transactions
+// Virtual: current outstanding = sum of unsettled transactions minus unapplied cashback credits
 creditCardSchema.virtual("currentOutstanding").get(function () {
-  return (this.transactions || [])
+  const unsettledTxns = (this.transactions || [])
     .filter((t) => !t.isSettled)
     .reduce((sum, t) => sum + (t.amount || 0), 0);
+  const unappliedCashbacks = (this.cashbacks || [])
+    .filter((c) => !c.isApplied)
+    .reduce((sum, c) => sum + (c.amount || 0), 0);
+  return Math.max(0, unsettledTxns - unappliedCashbacks);
+});
+
+creditCardSchema.virtual("totalCashback").get(function () {
+  return (this.cashbacks || []).reduce((sum, c) => sum + (c.amount || 0), 0);
 });
 
 // Ensure virtuals appear in JSON

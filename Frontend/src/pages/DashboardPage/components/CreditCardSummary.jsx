@@ -69,7 +69,7 @@ const CreditCardSummary = () => {
         renderItem={(item) => {
           if (item.isCard) {
             const limit = Number(item.totalLimit || item.creditLimit || 100000);
-            const used = Number(item.outstandingBalance || item.currentBalance || 0);
+            const used = Number(item.currentOutstanding ?? item.outstandingBalance ?? item.currentBalance ?? 0);
             const percent = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
 
             return (
@@ -102,7 +102,7 @@ const CreditCardSummary = () => {
             );
           } else {
             const limit = Number(item.sanctionedLimit || item.loanLimit || 500000);
-            const used = Number(item.outstandingPrincipal || item.currentDrawdown || 0);
+            const used = Number(item.currentUtilized ?? item.outstandingPrincipal ?? item.currentDrawdown ?? 0);
             const percent = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
 
             return (
