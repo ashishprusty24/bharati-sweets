@@ -68,6 +68,59 @@ const deleteCard = (id) => {
 
 const HomeExpense = require("../models/HomeExpense");
 
+const escapeRegex = (str = "") => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const settleCardTransactionsWithPayment = (card, paymentAmount) => {
+  const unappliedCashbacks = (card.cashbacks || []).filter((c) => !c.isApplied);
+  const unappliedSum = unappliedCashbacks.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  let remaining = Number(paymentAmount || 0) + unappliedSum;
+
+  for (const txn of card.transactions || []) {
+    if (!txn.isSettled && remaining > 0) {
+      if (remaining >= txn.amount) {
+        txn.isSettled = true;
+        remaining -= txn.amount;
+      } else {
+        break; // Partial — don't mark as settled
+      }
+    }
+  }
+
+  const totalSettledAmount = Number(paymentAmount || 0) + unappliedSum - remaining;
+  let cashbackConsumed = Math.max(0, totalSettledAmount - Number(paymentAmount || 0));
+  for (const cb of unappliedCashbacks) {
+    if (cashbackConsumed >= cb.amount && cb.amount > 0) {
+      cb.isApplied = true;
+      cashbackConsumed -= cb.amount;
+    }
+  }
+};
+
+const revertCardSettlementOnDelete = (card, deletedPaymentAmount) => {
+  let toRevert = Number(deletedPaymentAmount) || 0;
+  if (toRevert <= 0) return;
+
+  // Un-settle transactions from newest to oldest up to the deleted payment amount
+  const txns = card.transactions || [];
+  for (let i = txns.length - 1; i >= 0 && toRevert > 0; i--) {
+    if (txns[i].isSettled && txns[i].amount <= toRevert) {
+      txns[i].isSettled = false;
+      toRevert -= txns[i].amount;
+    }
+  }
+
+  // Re-open any cashbacks that were only applied because of that bill settlement
+  if (toRevert > 0) {
+    const cbs = card.cashbacks || [];
+    for (let i = cbs.length - 1; i >= 0 && toRevert > 0; i--) {
+      if (cbs[i].isApplied) {
+        cbs[i].isApplied = false;
+        toRevert -= cbs[i].amount;
+      }
+    }
+  }
+};
+
 const addTransaction = (cardId, txnData) => {
   return new Promise(async (resolve, reject) => {
     try {
@@ -79,7 +132,7 @@ const addTransaction = (cardId, txnData) => {
 
       if (merchantName) {
         try {
-          let vendor = await Vendor.findOne({ name: new RegExp("^" + merchantName + "$", "i") });
+          let vendor = await Vendor.findOne({ name: new RegExp("^" + escapeRegex(merchantName) + "$", "i") });
           if (!vendor) {
             vendor = new Vendor({
               name: merchantName,
@@ -154,16 +207,22 @@ const deleteTransaction = (cardId, txnId) => {
 
       const txn = card.transactions.id(txnId);
       if (txn) {
-        // Cascade delete corresponding HomeExpense
+        // Cascade delete corresponding HomeExpense (prefer exact expenseId match)
         try {
           const HomeExpense = require("../models/HomeExpense");
-          const targetDate = dayjs(txn.date).startOf("day").toDate();
-          const nextDay = dayjs(txn.date).endOf("day").toDate();
-          await HomeExpense.findOneAndDelete({
-            creditCardId: card._id,
-            amount: txn.amount,
-            date: { $gte: targetDate, $lte: nextDay },
-          });
+          let deleted = null;
+          if (txn.expenseId) {
+            deleted = await HomeExpense.findByIdAndDelete(txn.expenseId);
+          }
+          if (!deleted) {
+            const targetDate = dayjs(txn.date).startOf("day").toDate();
+            const nextDay = dayjs(txn.date).endOf("day").toDate();
+            await HomeExpense.findOneAndDelete({
+              creditCardId: card._id,
+              amount: txn.amount,
+              date: { $gte: targetDate, $lte: nextDay },
+            });
+          }
         } catch (hErr) {
           console.error("Failed to delete matching HomeExpense on CC transaction delete:", hErr);
         }
@@ -204,6 +263,7 @@ const deleteBillPayment = (cardId, paymentId) => {
           console.error("Failed to delete matching HomeExpense on CC bill payment delete:", hErr);
         }
 
+        revertCardSettlementOnDelete(card, pAmount);
         card.billPayments.pull(paymentId);
       }
 
@@ -278,28 +338,7 @@ const addBillPayment = (cardId, paymentData) => {
       });
 
       // Mark unsettled transactions up to (payment amount + unapplied cashback) as settled
-      const unappliedCashbacks = (card.cashbacks || []).filter((c) => !c.isApplied);
-      const unappliedSum = unappliedCashbacks.reduce((s, c) => s + (Number(c.amount) || 0), 0);
-      let remaining = totalAmount + unappliedSum;
-      for (const txn of card.transactions) {
-        if (!txn.isSettled && remaining > 0) {
-          if (remaining >= txn.amount) {
-            txn.isSettled = true;
-            remaining -= txn.amount;
-          } else {
-            break; // Partial — don't mark as settled
-          }
-        }
-      }
-
-      const totalSettledAmount = totalAmount + unappliedSum - remaining;
-      let cashbackConsumed = Math.max(0, totalSettledAmount - totalAmount);
-      for (const cb of unappliedCashbacks) {
-        if (cashbackConsumed >= cb.amount && cb.amount > 0) {
-          cb.isApplied = true;
-          cashbackConsumed -= cb.amount;
-        }
-      }
+      settleCardTransactionsWithPayment(card, totalAmount);
 
       await card.save();
 
@@ -413,4 +452,6 @@ module.exports = {
   addCashback,
   deleteCashback,
   getCardSummary,
+  settleCardTransactionsWithPayment,
+  revertCardSettlementOnDelete,
 };

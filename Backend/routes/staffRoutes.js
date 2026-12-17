@@ -20,4 +20,22 @@ router.post("/create", async (req, res) => {
   }
 });
 
+router.put("/:id", async (req, res) => {
+  try {
+    const updated = await staffController.updateStaff(req.params.id, req.body);
+    res.json(updated);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+});
+
+router.delete("/:id", async (req, res) => {
+  try {
+    const deleted = await staffController.deleteStaff(req.params.id);
+    res.json(deleted);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+});
+
 module.exports = router;

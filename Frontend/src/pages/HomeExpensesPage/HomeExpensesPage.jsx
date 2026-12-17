@@ -702,7 +702,7 @@ const HomeExpensesPage = () => {
               <div style={{ width: 38, height: 38, borderRadius: 10, background: "#ffedd5", color: "#f97316", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>
                 <ShoppingOutlined />
               </div>
-              <Tag color="orange" bordered={false} style={{ borderRadius: 8, fontWeight: 700, margin: 0, fontSize: 11 }}>{supplierPct || 4}%</Tag>
+              <Tag color="orange" bordered={false} style={{ borderRadius: 8, fontWeight: 700, margin: 0, fontSize: 11 }}>{supplierPct}%</Tag>
             </div>
             <div style={{ marginTop: 8 }}>
               <Text style={{ color: "#94a3b8", fontWeight: 600, fontSize: 11, letterSpacing: "0.4px" }}>SUPPLIER PAYMENT</Text>
@@ -713,9 +713,9 @@ const HomeExpensesPage = () => {
               </div>
             </div>
             <div style={{ marginTop: 14 }}>
-              <Progress percent={supplierPct || 4} strokeColor="#f97316" size="small" showInfo={false} />
+              <Progress percent={supplierPct} strokeColor="#f97316" size="small" showInfo={false} />
               <Text style={{ color: "#94a3b8", fontSize: 10, marginTop: 4, display: "block" }}>
-                {supplierPct || 0}% of total expenses
+                {supplierPct}% of total expenses
               </Text>
             </div>
           </Card>

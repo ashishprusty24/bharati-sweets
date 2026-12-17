@@ -7,13 +7,14 @@ import {
 import {
   PlusOutlined, DeleteOutlined, CreditCardOutlined, DollarOutlined,
   WalletOutlined, BankOutlined, CheckCircleOutlined, ClockCircleOutlined,
-  EditOutlined, GiftOutlined
+  EditOutlined, GiftOutlined, SearchOutlined
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import api from "../../services/api";
 
 const { Title, Text } = Typography;
 const { Option } = Select;
+const { RangePicker } = DatePicker;
 
 const CARD_TYPE_COLORS = {
   visa: "#1a1f71",
@@ -70,6 +71,14 @@ const CreditCardPage = () => {
   const [cashbackModalVisible, setCashbackModalVisible] = useState(false);
   const [cashbackCardId, setCashbackCardId] = useState(null);
   const [cashbackForm] = Form.useForm();
+
+  // Filters
+  const [searchText, setSearchText] = useState("");
+  const [filterCardId, setFilterCardId] = useState("all");
+  const [filterCategory, setFilterCategory] = useState("all");
+  const [dateRange, setDateRange] = useState(null);
+  const [detailSearch, setDetailSearch] = useState("");
+  const [detailDateRange, setDetailDateRange] = useState(null);
 
   const fetchCards = async () => {
     setLoading(true);
@@ -256,7 +265,7 @@ const CreditCardPage = () => {
   const totalOutstanding = summary?.totalOutstanding || 0;
   const totalCashback = summary?.totalCashback || 0;
 
-  // Flatten all transactions for the overview tab
+  // Flatten & filter all transactions for the overview tab
   const allCardTransactions = cards.flatMap((card) =>
     (card.transactions || []).map((t) => ({
       ...t,
@@ -265,6 +274,25 @@ const CreditCardPage = () => {
       last4Digits: card.last4Digits,
     }))
   ).sort((a, b) => new Date(b.date) - new Date(a.date));
+
+  const filteredOverviewTxns = allCardTransactions.filter((t) => {
+    if (filterCardId !== "all" && String(t.cardId) !== String(filterCardId)) return false;
+    if (filterCategory !== "all" && String(t.category || "other").toLowerCase() !== filterCategory) return false;
+    if (dateRange && dateRange[0] && dateRange[1]) {
+      const d = dayjs(t.date);
+      if (d.isBefore(dateRange[0], "day") || d.isAfter(dateRange[1], "day")) return false;
+    }
+    if (searchText.trim()) {
+      const q = searchText.toLowerCase();
+      return (
+        (t.description || "").toLowerCase().includes(q) ||
+        (t.notes || "").toLowerCase().includes(q) ||
+        (t.cardName || "").toLowerCase().includes(q) ||
+        (t.category || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   // --- OVERVIEW TAB ---
   const renderOverview = () => (
@@ -437,17 +465,50 @@ const CreditCardPage = () => {
           bordered={false}
           style={{ borderRadius: 16, background: "#ffffff", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}
           title={
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <Title level={5} style={{ margin: 0, fontWeight: 700 }}>
-                💳 All Credit Card Transactions ({allCardTransactions.length})
+                💳 All Credit Card Transactions ({filteredOverviewTxns.length})
               </Title>
               <Text type="secondary" style={{ fontSize: 12 }}>Showing reasons & details for all card expenses</Text>
             </div>
           }
         >
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16, alignItems: "center" }}>
+            <Input
+              placeholder="Search description, card, notes..."
+              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              allowClear
+              style={{ width: 240, maxWidth: "100%", borderRadius: 8 }}
+            />
+            <Select value={filterCardId} onChange={setFilterCardId} style={{ minWidth: 160 }}>
+              <Option value="all">All Cards</Option>
+              {cards.map((c) => (
+                <Option key={c._id} value={c._id}>{c.cardName} ({c.last4Digits})</Option>
+              ))}
+            </Select>
+            <Select value={filterCategory} onChange={setFilterCategory} style={{ minWidth: 150 }}>
+              <Option value="all">All Categories</Option>
+              {Object.entries(TXN_CATEGORY_CONFIG).map(([k, cfg]) => (
+                <Option key={k} value={k}>{cfg.label}</Option>
+              ))}
+            </Select>
+            <RangePicker
+              value={dateRange}
+              onChange={setDateRange}
+              format="DD MMM YY"
+              style={{ borderRadius: 8 }}
+            />
+            {(searchText || filterCardId !== "all" || filterCategory !== "all" || dateRange) && (
+              <Button size="small" onClick={() => { setSearchText(""); setFilterCardId("all"); setFilterCategory("all"); setDateRange(null); }}>
+                Clear
+              </Button>
+            )}
+          </div>
           <div className="responsive-table-container">
             <Table
-              dataSource={allCardTransactions}
+              dataSource={filteredOverviewTxns}
               rowKey="_id"
               size="middle"
               scroll={{ x: 880 }}
@@ -627,9 +688,26 @@ const CreditCardPage = () => {
       },
     ];
 
-    const sortedTxns = [...(card.transactions || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
-    const sortedBills = [...(card.billPayments || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
-    const sortedCashbacks = [...(card.cashbacks || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const matchesDetailFilter = (item) => {
+      if (detailDateRange && detailDateRange[0] && detailDateRange[1]) {
+        const d = dayjs(item.date);
+        if (d.isBefore(detailDateRange[0], "day") || d.isAfter(detailDateRange[1], "day")) return false;
+      }
+      if (detailSearch.trim()) {
+        const q = detailSearch.toLowerCase();
+        return (
+          (item.description || "").toLowerCase().includes(q) ||
+          (item.notes || "").toLowerCase().includes(q) ||
+          (item.category || "").toLowerCase().includes(q) ||
+          (item.paidFrom || "").toLowerCase().includes(q)
+        );
+      }
+      return true;
+    };
+
+    const sortedTxns = [...(card.transactions || [])].filter(matchesDetailFilter).sort((a, b) => new Date(b.date) - new Date(a.date));
+    const sortedBills = [...(card.billPayments || [])].filter(matchesDetailFilter).sort((a, b) => new Date(b.date) - new Date(a.date));
+    const sortedCashbacks = [...(card.cashbacks || [])].filter(matchesDetailFilter).sort((a, b) => new Date(b.date) - new Date(a.date));
 
     const cashbackColumns = [
       {
@@ -696,6 +774,28 @@ const CreditCardPage = () => {
               Add Cashback
             </Button>
           </Space>
+        </div>
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16, alignItems: "center" }}>
+          <Input
+            placeholder="Search card transactions, bills, cashbacks..."
+            prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+            value={detailSearch}
+            onChange={(e) => setDetailSearch(e.target.value)}
+            allowClear
+            style={{ width: 260, maxWidth: "100%", borderRadius: 8 }}
+          />
+          <RangePicker
+            value={detailDateRange}
+            onChange={setDetailDateRange}
+            format="DD MMM YY"
+            style={{ borderRadius: 8 }}
+          />
+          {(detailSearch || detailDateRange) && (
+            <Button size="small" onClick={() => { setDetailSearch(""); setDetailDateRange(null); }}>
+              Clear
+            </Button>
+          )}
         </div>
 
         <Card bordered={false} style={{ borderRadius: 16, marginBottom: 20 }}

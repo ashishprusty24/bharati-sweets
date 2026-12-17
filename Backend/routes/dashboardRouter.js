@@ -14,8 +14,8 @@ router.get("/summary", async (req, res) => {
 
 router.get("/sales", async (req, res) => {
   try {
-    const { period, startDate, endDate } = req.query;
-    const data = await dashboardController.getSalesData(period, startDate, endDate);
+    const { period, startDate, endDate, compMode } = req.query;
+    const data = await dashboardController.getSalesData(period, startDate, endDate, compMode);
     res.json(data);
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });

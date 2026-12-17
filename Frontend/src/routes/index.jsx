@@ -17,6 +17,7 @@ import ProtectedRoute from "../components/ProtectedRoute/ProtectedRoute";
 import AuthPage from "../pages/LoginPage/LoginPage";
 import WorkingOnItPage from "../pages/WorkingOnItPage/WorkingOnItPage";
 import CustomerCreditPage from "../pages/CustomerCreditPage/CustomerCreditPage";
+import StaffPage from "../pages/StaffPage/StaffPage";
 import { ConfigProvider } from "antd";
 import { themeConfig } from "../theme";
 
@@ -40,6 +41,7 @@ const AppRouter = () => (
         <Route path="marketing" element={<MarketingPage />} />
         <Route path="expenses" element={<ExpensesPage />} />
         <Route path="vendors" element={<VendorsPage />} />
+        <Route path="staff" element={<StaffPage />} />
         <Route path="working-on-it" element={<WorkingOnItPage />} />
       </Route>
     </Routes>

@@ -1,5 +1,5 @@
 import React from "react";
-import { Card, Typography, Select, Space, Tag, Row, Col } from "antd";
+import { Card, Typography, Select, Space, Tag, Row, Col, Empty } from "antd";
 import { ArrowUpOutlined, ThunderboltOutlined, RiseOutlined, ShoppingOutlined } from "@ant-design/icons";
 import ReactECharts from "echarts-for-react";
 import useFetch from "../../../hooks/useFetch";
@@ -9,9 +9,9 @@ const { Option } = Select;
 
 const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
   const [compMode, setCompMode] = React.useState("prev_period");
-  const { data: salesData, loading } = useFetch(`/dashboard/sales?${queryStr}`);
+  const { data: salesData, loading } = useFetch(`/dashboard/sales?${queryStr}&compMode=${compMode}`);
 
-  const dates = salesData?.map(item => {
+  const dates = (salesData || []).map(item => {
     if (!item.date) return "";
     if (item.date.length === 7) {
       // YYYY-MM
@@ -21,12 +21,12 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
     }
     const d = new Date(item.date);
     return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  }) || ["Apr 21", "Apr 26", "May 01", "May 06", "May 11", "May 16", "May 21"];
+  });
 
-  const currentValues = salesData?.map(item => item.amount) || [45000, 52000, 48000, 68540, 54000, 72000, 65000];
-  const counterValues = salesData?.map(item => item.counterSales ?? 0) || [];
-  const eventValues = salesData?.map(item => item.eventSales ?? 0) || [];
-  const previousValues = compMode === "none" ? [] : currentValues.map(v => Math.round(v * 0.82));
+  const currentValues = (salesData || []).map(item => Number(item.amount) || 0);
+  const counterValues = (salesData || []).map(item => Number(item.counterSales) || 0);
+  const eventValues = (salesData || []).map(item => Number(item.eventSales) || 0);
+  const previousValues = compMode === "none" ? [] : (salesData || []).map(item => Number(item.prevAmount) || 0);
 
   const totalRev = currentValues.reduce((a, b) => a + b, 0);
   const totalCounterRev = counterValues.reduce((a, b) => a + b, 0);
@@ -103,12 +103,13 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
     },
     legend: {
       data: legendNames,
-      right: 0,
-      top: 0,
+      bottom: 0,
+      left: "center",
+      type: "scroll",
       icon: "circle",
-      textStyle: { color: "#64748b", fontSize: 12 }
+      textStyle: { color: "#64748b", fontSize: 11 }
     },
-    grid: { left: "1%", right: "1%", bottom: "3%", containLabel: true, top: "15%" },
+    grid: { left: "1%", right: "1%", bottom: "16%", containLabel: true, top: "8%" },
     xAxis: {
       type: "category",
       data: dates,
@@ -161,7 +162,11 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
       </div>
 
       {/* Chart */}
-      <ReactECharts option={option} style={{ height: 260, width: "100%" }} />
+      {dates.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No sales data for this period" style={{ margin: "60px 0" }} />
+      ) : (
+        <ReactECharts option={option} style={{ height: 270, width: "100%" }} />
+      )}
 
       {/* Micro-Stats Footer Bar */}
       <div style={{ background: "#f8fafc", borderRadius: 14, padding: "12px 16px", marginTop: 16, border: "1px solid #f1f5f9" }}>
@@ -196,8 +201,12 @@ const SalesChart = ({ queryStr = "period=30d", period = "30d" }) => {
                 <RiseOutlined style={{ fontSize: 15 }} />
               </div>
               <div>
-                <Text type="secondary" style={{ fontSize: 11, display: "block" }}>Growth Rate</Text>
-                <Text strong style={{ fontSize: 13, color: "#059669" }}>+18.4% <small style={{ color: "#94a3b8", fontWeight: 400 }}>vs prev</small></Text>
+                <Text type="secondary" style={{ fontSize: 11, display: "block" }}>Counter / Event Share</Text>
+                <Text strong style={{ fontSize: 13, color: "#059669" }}>
+                  {totalRev > 0
+                    ? `${Math.round((totalCounterRev / totalRev) * 100)}% / ${Math.round((totalEventRev / totalRev) * 100)}%`
+                    : "0% / 0%"}
+                </Text>
               </div>
             </Space>
           </Col>

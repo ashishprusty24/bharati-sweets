@@ -4,7 +4,13 @@ const Vendor = require("../models/Vendor");
 const Staff = require("../models/Staff");
 const CreditCard = require("../models/CreditCard");
 const CCLoan = require("../models/CCLoan");
+const {
+  settleCardTransactionsWithPayment,
+  revertCardSettlementOnDelete,
+} = require("./creditCardController");
 const dayjs = require("dayjs");
+
+const escapeRegex = (str = "") => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const getHomeExpenses = (query = {}) => {
   return new Promise(async (resolve, reject) => {
@@ -65,32 +71,6 @@ const NON_VENDOR_CATEGORIES = new Set([
   "credit_card",
 ]);
 
-const settleCardTransactionsWithPayment = (card, paymentAmount) => {
-  const unappliedCashbacks = (card.cashbacks || []).filter((c) => !c.isApplied);
-  const unappliedSum = unappliedCashbacks.reduce((s, c) => s + (Number(c.amount) || 0), 0);
-  let remaining = Number(paymentAmount || 0) + unappliedSum;
-
-  for (const txn of card.transactions || []) {
-    if (!txn.isSettled && remaining > 0) {
-      if (remaining >= txn.amount) {
-        txn.isSettled = true;
-        remaining -= txn.amount;
-      } else {
-        break;
-      }
-    }
-  }
-
-  const totalSettledAmount = Number(paymentAmount || 0) + unappliedSum - remaining;
-  let cashbackConsumed = Math.max(0, totalSettledAmount - Number(paymentAmount || 0));
-  for (const cb of unappliedCashbacks) {
-    if (cashbackConsumed >= cb.amount && cb.amount > 0) {
-      cb.isApplied = true;
-      cashbackConsumed -= cb.amount;
-    }
-  }
-};
-
 const createHomeExpense = (data) => {
   return new Promise(async (resolve, reject) => {
     try {
@@ -102,7 +82,7 @@ const createHomeExpense = (data) => {
           if (data.vendorId) {
             vendor = await Vendor.findById(data.vendorId);
           } else {
-            vendor = await Vendor.findOne({ name: new RegExp("^" + vendorName + "$", "i") });
+            vendor = await Vendor.findOne({ name: new RegExp("^" + escapeRegex(vendorName) + "$", "i") });
           }
 
           if (!vendor) {
@@ -284,7 +264,7 @@ const updateHomeExpense = (id, data) => {
           if (data.vendorId) {
             vendor = await Vendor.findById(data.vendorId);
           } else {
-            vendor = await Vendor.findOne({ name: new RegExp("^" + vendorName + "$", "i") });
+            vendor = await Vendor.findOne({ name: new RegExp("^" + escapeRegex(vendorName) + "$", "i") });
           }
           if (vendor) {
             data.vendorId = vendor._id;
@@ -655,6 +635,7 @@ const deleteHomeExpense = (id) => {
                 (b) => Number(b.amount) === Number(exp.amount)
               );
               if (bpIndex > -1) {
+                revertCardSettlementOnDelete(card, card.billPayments[bpIndex].amount);
                 card.billPayments.splice(bpIndex, 1);
                 await card.save();
               }

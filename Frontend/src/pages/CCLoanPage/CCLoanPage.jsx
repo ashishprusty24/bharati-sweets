@@ -8,13 +8,14 @@ import {
   PlusOutlined, DeleteOutlined, BankOutlined, DollarOutlined,
   WalletOutlined, CheckCircleOutlined, ClockCircleOutlined,
   EditOutlined, ArrowDownOutlined, ArrowUpOutlined,
-  FundOutlined, PercentageOutlined
+  FundOutlined, PercentageOutlined, SearchOutlined
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import api from "../../services/api";
 
 const { Title, Text } = Typography;
 const { Option } = Select;
+const { RangePicker } = DatePicker;
 const { useBreakpoint } = Grid;
 
 const BANK_COLORS = {
@@ -58,6 +59,13 @@ const CCLoanPage = () => {
   const [repaymentModalVisible, setRepaymentModalVisible] = useState(false);
   const [repaymentAccountId, setRepaymentAccountId] = useState(null);
   const [repaymentForm] = Form.useForm();
+
+  // Filters
+  const [searchText, setSearchText] = useState("");
+  const [filterAccountId, setFilterAccountId] = useState("all");
+  const [dateRange, setDateRange] = useState(null);
+  const [detailSearch, setDetailSearch] = useState("");
+  const [detailDateRange, setDetailDateRange] = useState(null);
 
   const fetchAccounts = async () => {
     setLoading(true);
@@ -203,6 +211,33 @@ const CCLoanPage = () => {
     repaymentForm.setFieldsValue({ date: dayjs(), paidFrom: "bank_account" });
     setRepaymentModalVisible(true);
   };
+
+  const allWithdrawals = accounts.flatMap((acc) =>
+    (acc.withdrawals || []).map((w) => ({
+      ...w,
+      accountId: acc._id,
+      accountName: acc.accountName,
+      bankName: acc.bankName,
+    }))
+  ).sort((a, b) => new Date(b.date) - new Date(a.date));
+
+  const filteredOverviewWithdrawals = allWithdrawals.filter((w) => {
+    if (filterAccountId !== "all" && String(w.accountId) !== String(filterAccountId)) return false;
+    if (dateRange && dateRange[0] && dateRange[1]) {
+      const d = dayjs(w.date);
+      if (d.isBefore(dateRange[0], "day") || d.isAfter(dateRange[1], "day")) return false;
+    }
+    if (searchText.trim()) {
+      const q = searchText.toLowerCase();
+      return (
+        (w.description || "").toLowerCase().includes(q) ||
+        (w.notes || "").toLowerCase().includes(q) ||
+        (w.accountName || "").toLowerCase().includes(q) ||
+        (w.bankName || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   // --- OVERVIEW TAB ---
   const renderOverview = () => (
@@ -388,6 +423,66 @@ const CCLoanPage = () => {
           );
         })}
       </Row>
+
+      {accounts.length > 0 && (
+        <Card
+          bordered={false}
+          style={{ borderRadius: 16, marginTop: 24, background: "#ffffff", boxShadow: "0 2px 8px rgba(0,0,0,0.04)", border: "1px solid #f1f5f9" }}
+          title={
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <Title level={5} style={{ margin: 0, fontWeight: 700 }}>
+                🏦 All CC Loan Withdrawals ({filteredOverviewWithdrawals.length})
+              </Title>
+              <Text type="secondary" style={{ fontSize: 12 }}>Filter & search across all CC loan accounts</Text>
+            </div>
+          }
+        >
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16, alignItems: "center" }}>
+            <Input
+              placeholder="Search description, bank, notes..."
+              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              allowClear
+              style={{ width: 240, maxWidth: "100%", borderRadius: 8 }}
+            />
+            <Select value={filterAccountId} onChange={setFilterAccountId} style={{ minWidth: 180 }}>
+              <Option value="all">All Accounts</Option>
+              {accounts.map((acc) => (
+                <Option key={acc._id} value={acc._id}>{acc.accountName} ({acc.bankName})</Option>
+              ))}
+            </Select>
+            <RangePicker
+              value={dateRange}
+              onChange={setDateRange}
+              format="DD MMM YY"
+              style={{ borderRadius: 8 }}
+            />
+            {(searchText || filterAccountId !== "all" || dateRange) && (
+              <Button size="small" onClick={() => { setSearchText(""); setFilterAccountId("all"); setDateRange(null); }}>
+                Clear
+              </Button>
+            )}
+          </div>
+          <div className="responsive-table-container">
+            <Table
+              dataSource={filteredOverviewWithdrawals}
+              rowKey="_id"
+              size="middle"
+              scroll={{ x: 750 }}
+              pagination={{ pageSize: 10 }}
+              locale={{ emptyText: <Empty description="No withdrawals match filters" /> }}
+              columns={[
+                { title: "Date", dataIndex: "date", width: 110, render: (d) => dayjs(d).format("DD MMM YY"), sorter: (a, b) => new Date(a.date) - new Date(b.date) },
+                { title: "Account", dataIndex: "accountName", width: 170, render: (name, rec) => <Text strong>{name} <Text type="secondary" style={{ fontSize: 11 }}>({rec.bankName})</Text></Text> },
+                { title: "Description", dataIndex: "description", render: (t) => <Text strong>{t || "Withdrawal"}</Text> },
+                { title: "Notes", dataIndex: "notes", ellipsis: true, render: (n) => n || <Text type="secondary">—</Text> },
+                { title: "Amount", dataIndex: "amount", width: 130, align: "right", render: (amt) => <Text strong style={{ color: "#dc2626" }}>₹{Number(amt).toLocaleString("en-IN")}</Text>, sorter: (a, b) => a.amount - b.amount },
+              ]}
+            />
+          </div>
+        </Card>
+      )}
     </>
   );
 
@@ -476,8 +571,24 @@ const CCLoanPage = () => {
       },
     ];
 
-    const sortedWithdrawals = [...(acc.withdrawals || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
-    const sortedRepayments = [...(acc.repayments || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const matchesDetailFilter = (item) => {
+      if (detailDateRange && detailDateRange[0] && detailDateRange[1]) {
+        const d = dayjs(item.date);
+        if (d.isBefore(detailDateRange[0], "day") || d.isAfter(detailDateRange[1], "day")) return false;
+      }
+      if (detailSearch.trim()) {
+        const q = detailSearch.toLowerCase();
+        return (
+          (item.description || "").toLowerCase().includes(q) ||
+          (item.notes || "").toLowerCase().includes(q) ||
+          (item.paidFrom || "").toLowerCase().includes(q)
+        );
+      }
+      return true;
+    };
+
+    const sortedWithdrawals = [...(acc.withdrawals || [])].filter(matchesDetailFilter).sort((a, b) => new Date(b.date) - new Date(a.date));
+    const sortedRepayments = [...(acc.repayments || [])].filter(matchesDetailFilter).sort((a, b) => new Date(b.date) - new Date(a.date));
     const totalWithdrawn = acc.withdrawals?.reduce((s, w) => s + (w.amount || 0), 0) || 0;
     const totalRepaid = acc.repayments?.reduce((s, r) => s + (r.amount || 0), 0) || 0;
     const totalInterest = acc.repayments?.reduce((s, r) => s + (r.interestAmount || 0), 0) || 0;
@@ -522,6 +633,28 @@ const CCLoanPage = () => {
               Repay
             </Button>
           </Space>
+        </div>
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16, alignItems: "center" }}>
+          <Input
+            placeholder="Search withdrawals or repayments..."
+            prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+            value={detailSearch}
+            onChange={(e) => setDetailSearch(e.target.value)}
+            allowClear
+            style={{ width: 250, maxWidth: "100%", borderRadius: 8 }}
+          />
+          <RangePicker
+            value={detailDateRange}
+            onChange={setDetailDateRange}
+            format="DD MMM YY"
+            style={{ borderRadius: 8 }}
+          />
+          {(detailSearch || detailDateRange) && (
+            <Button size="small" onClick={() => { setDetailSearch(""); setDetailDateRange(null); }}>
+              Clear
+            </Button>
+          )}
         </div>
 
         <Card bordered={false} style={{ borderRadius: 16, marginBottom: 20, background: "#fff", boxShadow: "0 4px 20px rgba(0,0,0,0.03)", border: "1px solid #f1f5f9" }}

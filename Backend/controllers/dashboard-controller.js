@@ -311,75 +311,100 @@ const getSummaryData = async (period = "from_corrected", customStartDate, custom
   }
 };
 
-const getSalesData = async (period = "from_corrected", customStartDate, customEndDate) => {
+const aggregateSalesBuckets = async (startDate, endDate, isMonthly) => {
+  const groupFormat = isMonthly ? "%Y-%m" : "%Y-%m-%d";
+
+  const eventSales = await EventOrder.aggregate([
+    { $match: { orderStatus: { $ne: "cancelled" }, deliveryDate: { $gte: startDate, $lte: endDate } } },
+    {
+      $group: {
+        _id: { $dateToString: { format: groupFormat, date: "$deliveryDate" } },
+        amount: { $sum: "$totalAmount" },
+      },
+    },
+  ]);
+
+  const ledgers = await DailyLedger.find({ date: { $gte: startDate, $lte: endDate } });
+  const ledgerSales = ledgers.map((l) => {
+    const dateStr = l.date.toISOString().split("T")[0];
+    return {
+      _id: isMonthly ? dateStr.slice(0, 7) : dateStr,
+      amount: calculateLedgerSales(l),
+    };
+  });
+
+  const salesMap = {};
+  const counterMap = {};
+  const eventMap = {};
+  eventSales.forEach((sale) => {
+    eventMap[sale._id] = (eventMap[sale._id] || 0) + sale.amount;
+    salesMap[sale._id] = (salesMap[sale._id] || 0) + sale.amount;
+  });
+  ledgerSales.forEach((sale) => {
+    counterMap[sale._id] = (counterMap[sale._id] || 0) + sale.amount;
+    salesMap[sale._id] = (salesMap[sale._id] || 0) + sale.amount;
+  });
+
+  const keys = [];
+  if (isMonthly) {
+    const curr = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+    const limit = new Date(endDate.getFullYear(), endDate.getMonth() + 1, 1);
+    while (curr < limit) {
+      keys.push(curr.toISOString().split("-").slice(0, 2).join("-"));
+      curr.setMonth(curr.getMonth() + 1);
+    }
+  } else {
+    const curr = new Date(startDate);
+    curr.setHours(0, 0, 0, 0);
+    const limit = new Date(endDate);
+    limit.setHours(23, 59, 59, 999);
+    while (curr <= limit) {
+      keys.push(curr.toISOString().split("T")[0]);
+      curr.setDate(curr.getDate() + 1);
+    }
+  }
+
+  return { keys, salesMap, counterMap, eventMap };
+};
+
+const getSalesData = async (period = "from_corrected", customStartDate, customEndDate, compMode = "prev_period") => {
   try {
     const { startDate, endDate } = await getDateRange(period, customStartDate, customEndDate);
-    const diffDays = Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24));
+    const now = new Date();
+    const effectiveEnd = endDate > now ? now : endDate;
+    const diffDays = Math.ceil((effectiveEnd - startDate) / (1000 * 60 * 60 * 24));
     const isMonthly = diffDays > 60 || ["2y", "1y", "all"].includes(period);
 
-    const groupFormat = isMonthly ? "%Y-%m" : "%Y-%m-%d";
+    const currentBuckets = await aggregateSalesBuckets(startDate, effectiveEnd, isMonthly);
 
-    const eventSales = await EventOrder.aggregate([
-      { $match: { orderStatus: { $ne: "cancelled" }, deliveryDate: { $gte: startDate, $lte: endDate } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: groupFormat, date: "$deliveryDate" } },
-          amount: { $sum: "$totalAmount" }
-        }
+    let prevKeys = [];
+    let prevSalesMap = {};
+    if (compMode && compMode !== "none") {
+      let prevStart;
+      let prevEnd;
+      if (compMode === "prev_year") {
+        prevStart = dayjs(startDate).subtract(1, "year").toDate();
+        prevEnd = dayjs(effectiveEnd).subtract(1, "year").toDate();
+      } else {
+        const spanMs = Math.max(24 * 60 * 60 * 1000, effectiveEnd.getTime() - startDate.getTime());
+        prevEnd = new Date(startDate.getTime() - 1);
+        prevStart = new Date(prevEnd.getTime() - spanMs);
       }
-    ]);
+      const prevBuckets = await aggregateSalesBuckets(prevStart, prevEnd, isMonthly);
+      prevKeys = prevBuckets.keys;
+      prevSalesMap = prevBuckets.salesMap;
+    }
 
-    const ledgers = await DailyLedger.find({ date: { $gte: startDate, $lte: endDate } });
-    const ledgerSales = ledgers.map(l => {
-      const dateStr = l.date.toISOString().split("T")[0];
+    const salesData = currentBuckets.keys.map((key, idx) => {
+      const prevKey = prevKeys[idx];
       return {
-        _id: isMonthly ? dateStr.slice(0, 7) : dateStr,
-        amount: calculateLedgerSales(l)
+        date: key,
+        amount: currentBuckets.salesMap[key] || 0,
+        counterSales: currentBuckets.counterMap[key] || 0,
+        eventSales: currentBuckets.eventMap[key] || 0,
+        prevAmount: compMode !== "none" ? (prevKey ? (prevSalesMap[prevKey] || 0) : 0) : null,
       };
     });
-
-    const salesMap = {};
-    const counterMap = {};
-    const eventMap = {};
-    eventSales.forEach(sale => {
-      eventMap[sale._id] = (eventMap[sale._id] || 0) + sale.amount;
-      salesMap[sale._id] = (salesMap[sale._id] || 0) + sale.amount;
-    });
-    ledgerSales.forEach(sale => {
-      counterMap[sale._id] = (counterMap[sale._id] || 0) + sale.amount;
-      salesMap[sale._id] = (salesMap[sale._id] || 0) + sale.amount;
-    });
-
-    const salesData = [];
-    if (isMonthly) {
-      const curr = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
-      const limit = new Date(endDate.getFullYear(), endDate.getMonth() + 1, 1);
-      while (curr < limit && curr <= new Date()) {
-        const monthStr = curr.toISOString().split("-").slice(0, 2).join("-");
-        salesData.push({
-          date: monthStr,
-          amount: salesMap[monthStr] || 0,
-          counterSales: counterMap[monthStr] || 0,
-          eventSales: eventMap[monthStr] || 0,
-        });
-        curr.setMonth(curr.getMonth() + 1);
-      }
-    } else {
-      const curr = new Date(startDate);
-      curr.setHours(0,0,0,0);
-      const limit = new Date(endDate);
-      limit.setHours(23,59,59,999);
-      while (curr <= limit && curr <= new Date()) {
-        const dateStr = curr.toISOString().split("T")[0];
-        salesData.push({
-          date: dateStr,
-          amount: salesMap[dateStr] || 0,
-          counterSales: counterMap[dateStr] || 0,
-          eventSales: eventMap[dateStr] || 0,
-        });
-        curr.setDate(curr.getDate() + 1);
-      }
-    }
 
     return salesData.sort((a, b) => new Date(a.date) - new Date(b.date));
   } catch (err) {

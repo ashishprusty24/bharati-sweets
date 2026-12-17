@@ -111,8 +111,10 @@ const ExpenseChart = ({ queryStr = "period=30d" }) => {
                 <BulbOutlined style={{ fontSize: 13 }} />
               </div>
               <div>
-                <Text type="secondary" style={{ fontSize: 10, display: "block" }}>Expense Ratio</Text>
-                <Text strong style={{ fontSize: 12, color: "#8b5cf6" }}>18.0% of Revenue</Text>
+                <Text type="secondary" style={{ fontSize: 10, display: "block" }}>Top Category</Text>
+                <Text strong style={{ fontSize: 12, color: "#8b5cf6" }}>
+                  {chartData[0] ? `${chartData[0].name} (${chartData[0].percent}%)` : "No Expenses"}
+                </Text>
               </div>
             </Space>
           </Col>
@@ -123,8 +125,10 @@ const ExpenseChart = ({ queryStr = "period=30d" }) => {
                 <RiseOutlined style={{ fontSize: 13 }} />
               </div>
               <div>
-                <Text type="secondary" style={{ fontSize: 10, display: "block" }}>vs Last 30 Days</Text>
-                <Text strong style={{ fontSize: 12, color: "#059669" }}>-2.4% Improved</Text>
+                <Text type="secondary" style={{ fontSize: 10, display: "block" }}>Active Mix</Text>
+                <Text strong style={{ fontSize: 12, color: "#059669" }}>
+                  {chartData.length} {chartData.length === 1 ? "Category" : "Categories"}
+                </Text>
               </div>
             </Space>
           </Col>

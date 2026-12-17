@@ -1,29 +1,27 @@
 import React from "react";
-import { Card, Typography, Button, Tag, Space, Avatar } from "antd";
+import { Card, Typography, Button, Tag, Avatar, Empty } from "antd";
 import useFetch from "../../../hooks/useFetch";
 import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
 
-const sampleOrders = [
-  { _id: "1", purpose: "Wedding - Priya & Rahul", deliveryDate: "2025-05-21", packets: 500, totalAmount: 75000, orderStatus: "confirmed", icon: "💒", bg: "#fce7f3" },
-  { _id: "2", purpose: "Corporate Event - TCS", deliveryDate: "2025-05-23", packets: 150, totalAmount: 32500, orderStatus: "upcoming", icon: "🏢", bg: "#e0e7ff" },
-  { _id: "3", purpose: "Birthday - Aarav", deliveryDate: "2025-05-18", packets: 90, totalAmount: 12800, orderStatus: "completed", icon: "🎂", bg: "#ffedd5" },
-  { _id: "4", purpose: "Reception - Sneha", deliveryDate: "2025-05-16", packets: 300, totalAmount: 48750, orderStatus: "completed", icon: "🤝", bg: "#d1fae5" },
+const EVENT_ICONS = [
+  { icon: "💒", bg: "#fce7f3" },
+  { icon: "🏢", bg: "#e0e7ff" },
+  { icon: "🎂", bg: "#ffedd5" },
+  { icon: "🤝", bg: "#d1fae5" },
 ];
 
 const RecentEventOrders = () => {
   const { data: fetchedOrders, loading } = useFetch("/dashboard/pending-orders");
   const navigate = useNavigate();
 
-  const ordersList = (fetchedOrders && fetchedOrders.length > 0)
-    ? fetchedOrders.map((o, idx) => ({
-        ...o,
-        icon: sampleOrders[idx % 4].icon,
-        bg: sampleOrders[idx % 4].bg,
-      }))
-    : sampleOrders;
+  const ordersList = (fetchedOrders || []).map((o, idx) => ({
+    ...o,
+    icon: EVENT_ICONS[idx % EVENT_ICONS.length].icon,
+    bg: EVENT_ICONS[idx % EVENT_ICONS.length].bg,
+  }));
 
   const renderStatusTag = (status) => {
     const s = (status || "").toLowerCase();
@@ -53,7 +51,13 @@ const RecentEventOrders = () => {
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        {ordersList.slice(0, 4).map((item) => (
+        {ordersList.length === 0 ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="No pending event orders"
+            style={{ margin: "24px 0" }}
+          />
+        ) : ordersList.slice(0, 4).map((item) => (
           <div key={item._id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 }}>
               <Avatar 

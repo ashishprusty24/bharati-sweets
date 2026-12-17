@@ -141,16 +141,22 @@ const deleteWithdrawal = (accountId, withdrawalId) => {
 
       const item = account.withdrawals.id(withdrawalId);
       if (item) {
-        // Also remove from HomeExpense
+        // Also remove from HomeExpense (prefer exact expenseId match)
         try {
           const HomeExpense = require("../models/HomeExpense");
-          const targetDate = dayjs(item.date).startOf("day").toDate();
-          const nextDay = dayjs(item.date).endOf("day").toDate();
-          await HomeExpense.findOneAndDelete({
-            ccLoanId: account._id,
-            amount: item.amount,
-            date: { $gte: targetDate, $lte: nextDay },
-          });
+          let deleted = null;
+          if (item.expenseId) {
+            deleted = await HomeExpense.findByIdAndDelete(item.expenseId);
+          }
+          if (!deleted) {
+            const targetDate = dayjs(item.date).startOf("day").toDate();
+            const nextDay = dayjs(item.date).endOf("day").toDate();
+            await HomeExpense.findOneAndDelete({
+              ccLoanId: account._id,
+              amount: item.amount,
+              date: { $gte: targetDate, $lte: nextDay },
+            });
+          }
         } catch (hErr) {
           console.error("Failed to delete matching HomeExpense for CC Loan withdrawal:", hErr);
         }
