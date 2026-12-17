@@ -13,6 +13,7 @@ router.get("/stats", marketingController.getStats);
 // Campaigns
 router.get("/campaigns", marketingController.getCampaigns);
 router.post("/campaigns", marketingController.createCampaign);
+router.post("/campaigns/:id/send", marketingController.sendCampaignNow);
 router.delete("/campaigns/:id", marketingController.deleteCampaign);
 
 module.exports = router;

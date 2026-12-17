@@ -24,7 +24,7 @@ const marketingCampaignSchema = new mongoose.Schema(
     sentAt: { type: Date, default: null },
     status: {
       type: String,
-      enum: ["draft", "scheduled", "sending", "sent", "completed"],
+      enum: ["draft", "scheduled", "ready", "sending", "sent", "completed", "failed"],
       default: "draft",
     },
     analytics: {

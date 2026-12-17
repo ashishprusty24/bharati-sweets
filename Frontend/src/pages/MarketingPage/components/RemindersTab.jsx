@@ -22,6 +22,7 @@ import {
   PhoneOutlined,
   PlusOutlined,
   CalendarOutlined,
+  EditOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import useFetch from "../../../hooks/useFetch";
@@ -31,10 +32,22 @@ import { formatWhatsAppPhone } from "../config";
 const { Text } = Typography;
 const { Option } = Select;
 
+const getDaysLeft = (eventDate) => {
+  const today = new Date();
+  const anniv = new Date(eventDate);
+  const thisYearAnniv = new Date(today.getFullYear(), anniv.getMonth(), anniv.getDate());
+  if (thisYearAnniv < new Date(today.getFullYear(), today.getMonth(), today.getDate())) {
+    thisYearAnniv.setFullYear(today.getFullYear() + 1);
+  }
+  return dayjs(thisYearAnniv).diff(dayjs().startOf("day"), "day");
+};
+
 const RemindersTab = () => {
   const { data: reminders, loading, refetch } = useFetch("/reminders");
   const [searchText, setSearchText] = useState("");
+  const [dueFilter, setDueFilter] = useState("all");
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingReminder, setEditingReminder] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm();
 
@@ -49,31 +62,37 @@ const RemindersTab = () => {
     }
   };
 
-  const handleCreateReminder = async (values) => {
+  const handleSaveReminder = async (values) => {
     setSubmitting(true);
     try {
-      await api.post("/reminders", {
+      const payload = {
         customerName: values.customerName,
         secondaryName: values.secondaryName || "",
         phone: values.phone,
         eventType: values.eventType,
         eventDate: values.eventDate.toISOString(),
         notes: values.notes || "",
-      });
-      message.success("Customer reminder added successfully!");
+      };
+      if (editingReminder) {
+        await api.put(`/reminders/${editingReminder._id}`, payload);
+        message.success("Reminder updated successfully!");
+      } else {
+        await api.post("/reminders", payload);
+        message.success("Customer reminder added successfully!");
+      }
       setIsAddModalOpen(false);
+      setEditingReminder(null);
       form.resetFields();
       refetch();
     } catch (err) {
       console.error(err);
-      message.error(err.message || "Failed to create reminder");
+      message.error(err.message || "Failed to save reminder");
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleWhatsApp = (reminder) => {
-    // Determine the occurrence of the event this year
     const today = new Date();
     const anniv = new Date(reminder.eventDate);
     const thisYearAnniv = new Date(today.getFullYear(), anniv.getMonth(), anniv.getDate());
@@ -82,7 +101,7 @@ const RemindersTab = () => {
       thisYearAnniv.setFullYear(today.getFullYear() + 1);
     }
 
-    const formattedDate = dayjs(thisYearAnniv).format("MMMM Do");
+    const formattedDate = dayjs(thisYearAnniv).format("MMMM D");
 
     const text = `Hello ${reminder.customerName}, wishing you a very Happy ${reminder.eventType} coming up on ${formattedDate} from Bharati Sweets! 🍬 Let us know if you need any sweets or gift boxes for the occasion.`;
     const formattedPhone = formatWhatsAppPhone(reminder.phone);
@@ -94,15 +113,20 @@ const RemindersTab = () => {
 
   const filteredReminders = useMemo(() => {
     if (!reminders) return [];
-    if (!searchText) return reminders;
-    const lower = searchText.toLowerCase();
-    return reminders.filter(
-      (r) =>
-        r.customerName.toLowerCase().includes(lower) ||
-        r.phone.includes(searchText) ||
+    return reminders.filter((r) => {
+      const daysLeft = getDaysLeft(r.eventDate);
+      if (dueFilter === "today" && daysLeft !== 0) return false;
+      if (dueFilter === "7d" && daysLeft > 7) return false;
+      if (dueFilter === "30d" && daysLeft > 30) return false;
+      if (!searchText) return true;
+      const lower = searchText.toLowerCase();
+      return (
+        (r.customerName || "").toLowerCase().includes(lower) ||
+        (r.phone || "").includes(searchText) ||
         (r.eventType && r.eventType.toLowerCase().includes(lower))
-    );
-  }, [reminders, searchText]);
+      );
+    });
+  }, [reminders, searchText, dueFilter]);
 
   const columns = [
     {
@@ -185,15 +209,7 @@ const RemindersTab = () => {
       title: "Due In",
       key: "status",
       render: (_, record) => {
-        const today = new Date();
-        const anniv = new Date(record.eventDate);
-        const thisYearAnniv = new Date(today.getFullYear(), anniv.getMonth(), anniv.getDate());
-
-        if (thisYearAnniv < new Date(today.getFullYear(), today.getMonth(), today.getDate())) {
-          thisYearAnniv.setFullYear(today.getFullYear() + 1);
-        }
-
-        const daysLeft = dayjs(thisYearAnniv).diff(dayjs().startOf("day"), "day");
+        const daysLeft = getDaysLeft(record.eventDate);
 
         if (daysLeft === 0)
           return <Tag color="error" style={{ borderRadius: 6, fontWeight: 700 }}>🎉 Today</Tag>;
@@ -242,6 +258,22 @@ const RemindersTab = () => {
             >
               Message
             </Button>
+          </Tooltip>
+
+          {/* Edit Button */}
+          <Tooltip title="Edit reminder">
+            <Button
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => {
+                setEditingReminder(record);
+                form.setFieldsValue({
+                  ...record,
+                  eventDate: dayjs(record.eventDate),
+                });
+                setIsAddModalOpen(true);
+              }}
+            />
           </Tooltip>
 
           {/* Delete Button */}
@@ -294,7 +326,11 @@ const RemindersTab = () => {
           <Button
             type="primary"
             icon={<PlusOutlined />}
-            onClick={() => setIsAddModalOpen(true)}
+            onClick={() => {
+              setEditingReminder(null);
+              form.resetFields();
+              setIsAddModalOpen(true);
+            }}
             style={{
               background: "#4a151b",
               borderColor: "#4a151b",
@@ -307,6 +343,25 @@ const RemindersTab = () => {
         </Space>
       </div>
 
+      <Space wrap style={{ marginBottom: 16 }}>
+        {[
+          { key: "all", label: "All Reminders" },
+          { key: "today", label: "🎉 Today" },
+          { key: "7d", label: "⚡ Next 7 Days" },
+          { key: "30d", label: "📅 Next 30 Days" },
+        ].map((f) => (
+          <Button
+            key={f.key}
+            size="small"
+            type={dueFilter === f.key ? "primary" : "default"}
+            onClick={() => setDueFilter(f.key)}
+            style={{ borderRadius: 16, fontWeight: 600 }}
+          >
+            {f.label}
+          </Button>
+        ))}
+      </Space>
+
       <Table
         columns={columns}
         dataSource={filteredReminders}
@@ -316,15 +371,15 @@ const RemindersTab = () => {
         scroll={{ x: 800 }}
       />
 
-      {/* Modal: Add Reminder */}
+      {/* Modal: Add/Edit Reminder */}
       <Modal
-        title="Add Customer Event Reminder"
+        title={editingReminder ? "Edit Customer Event Reminder" : "Add Customer Event Reminder"}
         open={isAddModalOpen}
-        onCancel={() => setIsAddModalOpen(false)}
+        onCancel={() => { setIsAddModalOpen(false); setEditingReminder(null); }}
         footer={null}
         destroyOnClose
       >
-        <Form form={form} layout="vertical" onFinish={handleCreateReminder}>
+        <Form form={form} layout="vertical" onFinish={handleSaveReminder}>
           <Form.Item
             name="customerName"
             label="Customer Name"

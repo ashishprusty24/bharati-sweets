@@ -71,6 +71,7 @@ const EventOrdersPage = () => {
   const [statusFilter, setStatusFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all");
   const [occasionFilter, setOccasionFilter] = useState("all");
+  const [dateFilterType, setDateFilterType] = useState("booking");
   const [dateRange, setDateRange] = useState(null);
   const [sortBy, setSortBy] = useState("createdAt_desc");
 
@@ -141,13 +142,16 @@ const EventOrdersPage = () => {
       });
     }
 
-    // Filter by Booking Date by default
+    // Filter by Booking Date or Delivery Date
     if (dateRange && dateRange.length === 2) {
       const start = dateRange[0].startOf("day");
       const end = dateRange[1].endOf("day");
       result = result.filter((o) => {
-        const bookingDate = o.createdAt || o.orderDate || o.deliveryDate;
-        return dayjs(bookingDate).isBetween(start, end, null, "[]");
+        const targetDate =
+          dateFilterType === "delivery"
+            ? (o.deliveryDate || o.eventDate)
+            : (o.createdAt || o.orderDate || o.deliveryDate);
+        return dayjs(targetDate).isBetween(start, end, null, "[]");
       });
     }
 
@@ -174,7 +178,7 @@ const EventOrdersPage = () => {
     });
 
     return result;
-  }, [orders, searchText, statusFilter, paymentFilter, occasionFilter, dateRange, sortBy]);
+  }, [orders, searchText, statusFilter, paymentFilter, occasionFilter, dateFilterType, dateRange, sortBy]);
 
   const handleAddEdit = (order = null) => {
     setEditingOrder(order);
@@ -201,11 +205,15 @@ const EventOrdersPage = () => {
       const packets = values.packets || 1;
       const discount = values.discount || 0;
 
-      const items = values.items.map(item => ({
-        ...item,
-        name: inventoryItems.find(i => i._id === item.itemId)?.name || "Unknown",
-        total: item.price * item.quantity
-      }));
+      const items = values.items.map((item, idx) => {
+        const existingItem = editingOrder?.items?.[idx];
+        const invMatch = inventoryItems.find(i => i._id === item.itemId);
+        return {
+          ...item,
+          name: invMatch?.name || item.name || existingItem?.name || "Unknown",
+          total: item.price * item.quantity
+        };
+      });
 
       const subtotalPerPacket = items.reduce((sum, item) => sum + item.total, 0);
       const subtotal = subtotalPerPacket * packets;
@@ -396,14 +404,40 @@ const EventOrdersPage = () => {
             </Select>
           </Col>
           <Col xs={24} sm={12} md={4}>
-            <RangePicker
-              value={dateRange}
-              onChange={setDateRange}
-              placeholder={["Booking Start", "Booking End"]}
-              style={{ width: "100%", height: 45, borderRadius: 12 }}
-            />
+            <div style={{ display: "flex", gap: 6 }}>
+              <Select
+                value={dateFilterType}
+                onChange={setDateFilterType}
+                style={{ width: 105, height: 45 }}
+              >
+                <Option value="booking">Booked</Option>
+                <Option value="delivery">Delivery</Option>
+              </Select>
+              <RangePicker
+                value={dateRange}
+                onChange={setDateRange}
+                placeholder={["Start", "End"]}
+                style={{ flex: 1, height: 45, borderRadius: 12 }}
+              />
+            </div>
           </Col>
         </Row>
+        {(searchText || statusFilter !== "all" || paymentFilter !== "all" || occasionFilter !== "all" || dateRange) && (
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+            <Button
+              size="small"
+              onClick={() => {
+                setSearchText("");
+                setStatusFilter("all");
+                setPaymentFilter("all");
+                setOccasionFilter("all");
+                setDateRange(null);
+              }}
+            >
+              Reset Filters
+            </Button>
+          </div>
+        )}
 
         <div className="responsive-table-container">
           <EventOrdersTable

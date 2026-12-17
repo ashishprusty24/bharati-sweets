@@ -171,6 +171,22 @@ const TemplatesTab = ({ onCampaignSent }) => {
     }
   };
 
+  const handleSendScheduledCampaign = async (camp, e) => {
+    e?.stopPropagation();
+    try {
+      const updated = await api.post(`/marketing/campaigns/${camp._id}/send`);
+      if (updated?.status === "sent") {
+        message.success(`Campaign "${camp.title}" sent (${updated.analytics?.delivered || 0}/${updated.analytics?.sent || 0} delivered)!`);
+      } else {
+        message.info(`Marked "${camp.title}" as sent.`);
+      }
+      refetchCampaigns();
+      if (onCampaignSent) onCampaignSent();
+    } catch (err) {
+      message.error(err.message || "Failed to trigger campaign");
+    }
+  };
+
   const handleCustomBroadcast = async () => {
     if (!customMsg.trim()) {
       message.warning("Please type a message first.");
@@ -446,8 +462,12 @@ const TemplatesTab = ({ onCampaignSent }) => {
                           color={
                             camp.status === "completed" || camp.status === "sent"
                               ? "success"
+                              : camp.status === "ready"
+                              ? "warning"
                               : camp.status === "scheduled"
                               ? "processing"
+                              : camp.status === "failed"
+                              ? "error"
                               : "default"
                           }
                           icon={<CheckCircleOutlined />}
@@ -455,6 +475,17 @@ const TemplatesTab = ({ onCampaignSent }) => {
                         >
                           {camp.status}
                         </Tag>
+                        {(camp.status === "scheduled" || camp.status === "ready" || camp.status === "draft") && (
+                          <Button
+                            size="small"
+                            type="primary"
+                            icon={<SendOutlined />}
+                            onClick={(e) => handleSendScheduledCampaign(camp, e)}
+                            style={{ background: "#25D366", borderColor: "#25D366", borderRadius: 6, fontWeight: 600 }}
+                          >
+                            Send Now
+                          </Button>
+                        )}
                         <Popconfirm
                           title="Delete campaign log?"
                           onConfirm={(e) => handleDeleteCampaign(camp._id, e)}

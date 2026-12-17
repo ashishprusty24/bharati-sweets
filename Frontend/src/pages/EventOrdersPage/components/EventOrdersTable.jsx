@@ -1,6 +1,6 @@
-import React, { memo, useState } from "react";
+import React, { memo, useState, useEffect } from "react";
 import { Table, Button, Tag, Typography, Space, Tooltip, Dropdown, Modal, Grid, Card, Popconfirm } from "antd";
-import { EditOutlined, DeleteOutlined, DollarOutlined, FileTextOutlined, PrinterOutlined, MoreOutlined, CalendarOutlined, PhoneOutlined, DownOutlined } from "@ant-design/icons";
+import { EditOutlined, DeleteOutlined, DollarOutlined, FileTextOutlined, PrinterOutlined, MoreOutlined, CalendarOutlined, PhoneOutlined, DownOutlined, EyeOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 
 const { Text } = Typography;
@@ -92,9 +92,15 @@ const EventOrdersTable = memo(({ data, loading, orderStatusOptions, paymentStatu
   };
 
   // ─── MOBILE CARD LAYOUT ───────────────────────────────────────────
-  // Mobile pagination state
+  // Mobile pagination & detail modal state
   const MOBILE_PAGE_SIZE = 15;
   const [mobilePage, setMobilePage] = useState(1);
+  const [detailRecord, setDetailRecord] = useState(null);
+
+  useEffect(() => {
+    setMobilePage(1);
+  }, [data]);
+
   const totalMobilePages = Math.ceil((data?.length || 0) / MOBILE_PAGE_SIZE);
   const mobileStart = (mobilePage - 1) * MOBILE_PAGE_SIZE;
   const mobileData = data?.slice(mobileStart, mobileStart + MOBILE_PAGE_SIZE) || [];
@@ -195,7 +201,13 @@ const EventOrdersTable = memo(({ data, loading, orderStatusOptions, paymentStatu
                     <div className="payment-progress-bar">
                       <div
                         className="payment-progress-fill"
-                        style={{ width: `${Math.min(100, ((record.paidAmount || 0) / record.totalAmount) * 100)}%` }}
+                        style={{
+                          width: `${
+                            record.totalAmount > 0
+                              ? Math.min(100, ((record.paidAmount || 0) / record.totalAmount) * 100)
+                              : 0
+                          }%`,
+                        }}
                       />
                     </div>
                     <div className="payment-progress-labels">
@@ -207,6 +219,11 @@ const EventOrdersTable = memo(({ data, loading, orderStatusOptions, paymentStatu
 
                 {/* Card Actions */}
                 <div className="event-order-card-actions">
+                  {expandedRowRender && (
+                    <button className="order-action-btn order-action-edit" onClick={() => setDetailRecord(record)}>
+                      <EyeOutlined /> View
+                    </button>
+                  )}
                   <button className="order-action-btn order-action-edit" onClick={() => onEdit(record)}>
                     <EditOutlined /> Edit
                   </button>
@@ -285,6 +302,21 @@ const EventOrdersTable = memo(({ data, loading, orderStatusOptions, paymentStatu
             </Button>
           </div>
         )}
+
+        <Modal
+          title={detailRecord ? `Order Details — ${detailRecord.customerName}` : "Order Details"}
+          open={Boolean(detailRecord)}
+          onCancel={() => setDetailRecord(null)}
+          footer={[
+            <Button key="close" onClick={() => setDetailRecord(null)}>
+              Close
+            </Button>,
+          ]}
+          width="95vw"
+          centered
+        >
+          {detailRecord && expandedRowRender && expandedRowRender(detailRecord)}
+        </Modal>
       </div>
     );
   }

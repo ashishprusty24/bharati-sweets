@@ -19,6 +19,19 @@ const getReminders = async (req, res) => {
   }
 };
 
+const updateReminder = async (req, res) => {
+  try {
+    const updated = await Reminder.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+      runValidators: true,
+    });
+    if (!updated) return res.status(404).json({ message: "Reminder not found" });
+    res.status(200).json(updated);
+  } catch (error) {
+    res.status(400).json({ message: error.message });
+  }
+};
+
 const deleteReminder = async (req, res) => {
   try {
     const reminder = await Reminder.findByIdAndDelete(req.params.id);
@@ -32,5 +45,6 @@ const deleteReminder = async (req, res) => {
 module.exports = {
   createReminder,
   getReminders,
+  updateReminder,
   deleteReminder,
 };

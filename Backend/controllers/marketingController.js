@@ -2,6 +2,16 @@ const MarketingTemplate = require("../models/MarketingTemplate");
 const MarketingCampaign = require("../models/MarketingCampaign");
 const EventOrder = require("../models/EventOrder");
 const RegularOrder = require("../models/RegularOrder");
+const CustomerCredit = require("../models/CustomerCredit");
+const CustomerContact = require("../models/CustomerContact");
+const { sendWhatsApp } = require("../utils/whatsappService");
+
+const personalizeMessage = (template = "", customerName = "") => {
+  const safeName = (customerName || "Customer").trim();
+  return String(template).replace(/\{\{?\s*name\s*\}?\}/gi, safeName);
+};
+
+const isWhatsAppApiConfigured = () => Boolean(process.env.WHATSAPP_API_TOKEN);
 
 // Default templates to seed
 const DEFAULT_TEMPLATES = [
@@ -77,23 +87,36 @@ exports.getStats = async (req, res) => {
       },
     ]);
 
-    // Total unique customers (contacts)
-    const eventCustomerCount = await EventOrder.distinct("phone");
-    const regularCustomerCount = await RegularOrder.distinct("phone");
-    const allPhones = new Set([...eventCustomerCount, ...regularCustomerCount]);
+    // Total unique customers (contacts across EventOrder, RegularOrder, CustomerCredit, CustomerContact)
+    const [eventCustomerCount, regularCustomerCount, creditCustomerCount, manualContactCount] =
+      await Promise.all([
+        EventOrder.distinct("phone"),
+        RegularOrder.distinct("phone"),
+        CustomerCredit.distinct("phone", { phone: { $exists: true, $nin: ["", "N/A"] } }),
+        CustomerContact.distinct("phone"),
+      ]);
+    const normalizeTen = (p = "") => {
+      const d = String(p).replace(/\D/g, "");
+      return d.length >= 10 ? d.slice(-10) : d;
+    };
+    const allPhones = new Set(
+      [...eventCustomerCount, ...regularCustomerCount, ...creditCustomerCount, ...manualContactCount]
+        .map(normalizeTen)
+        .filter((d) => d.length >= 7)
+    );
     const totalContacts = allPhones.size;
 
     // Customers added this month
-    const newEventCustomers = await EventOrder.distinct("phone", {
-      createdAt: { $gte: startOfMonth },
-    });
-    const newRegularCustomers = await RegularOrder.distinct("phone", {
-      createdAt: { $gte: startOfMonth },
-    });
-    const newContacts = new Set([
-      ...newEventCustomers,
-      ...newRegularCustomers,
-    ]).size;
+    const [newEventCustomers, newRegularCustomers, newManualCustomers] = await Promise.all([
+      EventOrder.distinct("phone", { createdAt: { $gte: startOfMonth } }),
+      RegularOrder.distinct("phone", { createdAt: { $gte: startOfMonth } }),
+      CustomerContact.distinct("phone", { createdAt: { $gte: startOfMonth } }),
+    ]);
+    const newContacts = new Set(
+      [...newEventCustomers, ...newRegularCustomers, ...newManualCustomers]
+        .map(normalizeTen)
+        .filter((d) => d.length >= 7)
+    ).size;
 
     const stats = campaignStats[0] || {};
 
@@ -106,6 +129,7 @@ exports.getStats = async (req, res) => {
       newContacts,
       totalRevenue: stats.totalRevenue || 0,
       campaignCount: stats.campaignCount || 0,
+      whatsappApiConfigured: isWhatsAppApiConfigured(),
     });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -125,11 +149,36 @@ exports.getCampaigns = async (req, res) => {
   }
 };
 
+// Dispatch campaign recipients over Meta WhatsApp Cloud API
+const dispatchViaWhatsAppApi = async (campaign) => {
+  const recipients = campaign.recipients || [];
+  let deliveredCount = 0;
+  for (const r of recipients) {
+    if (!r.phone) continue;
+    const text = personalizeMessage(campaign.message || "", r.customerName);
+    const ok = await sendWhatsApp(r.phone, text);
+    if (ok) deliveredCount += 1;
+  }
+  return {
+    sent: recipients.length,
+    delivered: deliveredCount,
+  };
+};
+
 // POST /marketing/campaigns
 exports.createCampaign = async (req, res) => {
   try {
-    const { title, platform, templateId, message, recipients, scheduledAt, status, analytics } =
-      req.body;
+    const {
+      title,
+      platform,
+      templateId,
+      message,
+      recipients = [],
+      scheduledAt,
+      status,
+      sendMode,
+      analytics,
+    } = req.body;
 
     if (!title || !platform) {
       return res
@@ -137,31 +186,102 @@ exports.createCampaign = async (req, res) => {
         .json({ message: "Title and platform are required." });
     }
 
-    const sentCount = recipients ? recipients.length : (analytics?.sent || 1);
+    const isScheduled = Boolean(scheduledAt);
+    const recipientCount = Array.isArray(recipients) ? recipients.length : 0;
+    const sentCount = isScheduled
+      ? 0
+      : (analytics?.sent !== undefined ? Number(analytics.sent) : (recipientCount || 1));
+
     const campaign = new MarketingCampaign({
       title,
       platform,
       templateId: templateId || null,
       message: message || "",
-      recipients: recipients || [],
+      recipients,
       scheduledAt: scheduledAt || null,
-      sentAt: scheduledAt ? null : new Date(),
-      status: status || (scheduledAt ? "scheduled" : "sent"),
+      sentAt: isScheduled ? null : new Date(),
+      status: status || (isScheduled ? "scheduled" : "sent"),
       analytics: {
         sent: sentCount,
-        delivered: Math.round(sentCount * 0.95),
-        clicked: Math.round(sentCount * 0.45),
+        delivered: isScheduled ? 0 : (analytics?.delivered !== undefined ? Number(analytics.delivered) : sentCount),
+        clicked: analytics?.clicked || 0,
         ordersGenerated: analytics?.ordersGenerated || 0,
         revenue: analytics?.revenue || 0,
       },
     });
 
+    // If sending immediately via WhatsApp Cloud API, actually deliver messages and record real counts
+    let apiUsed = false;
+    if (!isScheduled && platform === "whatsapp" && sendMode === "api" && isWhatsAppApiConfigured()) {
+      apiUsed = true;
+      const result = await dispatchViaWhatsAppApi(campaign);
+      campaign.analytics.sent = result.sent;
+      campaign.analytics.delivered = result.delivered;
+      campaign.status = result.delivered > 0 ? "sent" : "failed";
+      campaign.sentAt = new Date();
+    }
+
     await campaign.save();
-    res.status(201).json(campaign);
+    res.status(201).json({ ...campaign.toObject(), apiUsed });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
+
+// POST /marketing/campaigns/:id/send — manually trigger a scheduled/draft campaign now
+exports.sendCampaignNow = async (req, res) => {
+  try {
+    const campaign = await MarketingCampaign.findById(req.params.id);
+    if (!campaign) return res.status(404).json({ message: "Campaign not found" });
+
+    if (campaign.platform === "whatsapp" && isWhatsAppApiConfigured()) {
+      const result = await dispatchViaWhatsAppApi(campaign);
+      campaign.analytics.sent = result.sent;
+      campaign.analytics.delivered = result.delivered;
+      campaign.status = result.delivered > 0 ? "sent" : "failed";
+    } else {
+      const sentCount = Number(req.body?.deliveredCount) || (campaign.recipients || []).length || 1;
+      campaign.analytics.sent = sentCount;
+      campaign.analytics.delivered = sentCount;
+      campaign.status = "sent";
+    }
+    campaign.sentAt = new Date();
+    await campaign.save();
+    res.json(campaign);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+// Process due scheduled campaigns every 60s
+const processScheduledCampaigns = async () => {
+  try {
+    const now = new Date();
+    const due = await MarketingCampaign.find({
+      status: "scheduled",
+      scheduledAt: { $lte: now },
+    });
+    for (const camp of due) {
+      if (camp.platform === "whatsapp" && isWhatsAppApiConfigured()) {
+        const result = await dispatchViaWhatsAppApi(camp);
+        camp.analytics.sent = result.sent;
+        camp.analytics.delivered = result.delivered;
+        camp.status = result.delivered > 0 ? "sent" : "failed";
+        camp.sentAt = new Date();
+      } else {
+        // No WhatsApp Cloud API configured — mark "ready" so UI highlights it for 1-click Guided Queue
+        camp.status = "ready";
+      }
+      await camp.save();
+    }
+  } catch (err) {
+    console.error("Scheduled campaign runner error:", err.message);
+  }
+};
+
+if (process.env.NODE_ENV !== "test") {
+  setInterval(processScheduledCampaigns, 60 * 1000).unref();
+}
 
 // DELETE /marketing/campaigns/:id
 exports.deleteCampaign = async (req, res) => {

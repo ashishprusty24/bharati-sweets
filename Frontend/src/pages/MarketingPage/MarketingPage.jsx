@@ -1,8 +1,9 @@
 import React from "react";
-import { Card, Row, Col, Typography, Space, Tabs, Statistic, Spin } from "antd";
+import { Card, Row, Col, Typography, Space, Tabs, Statistic, Spin, Tag } from "antd";
 import {
   SendOutlined, TeamOutlined, BarChartOutlined,
-  RiseOutlined, MessageOutlined, AimOutlined, BellOutlined
+  RiseOutlined, MessageOutlined, AimOutlined, BellOutlined,
+  CheckCircleOutlined, WhatsAppOutlined
 } from "@ant-design/icons";
 import useFetch from "../../hooks/useFetch";
 import CustomerListTab from "./components/CustomerListTab";
@@ -19,7 +20,7 @@ const { Title, Text } = Typography;
 const STAT_ICONS = [
   { key: "messagesSent", title: "Messages Sent", suffix: "this month", icon: <SendOutlined />, color: "#25D366", bg: "#dcfce7" },
   { key: "totalContacts", title: "Customer Reach", suffix: "total contacts", icon: <TeamOutlined />, color: "#3b82f6", bg: "#dbeafe" },
-  { key: "openRate", title: "Open Rate", suffix: "campaign open rate", icon: <BarChartOutlined />, color: "#f59e0b", bg: "#fef3c7", isPercent: true },
+  { key: "openRate", title: "Delivery Rate", suffix: "campaign delivery rate", icon: <BarChartOutlined />, color: "#f59e0b", bg: "#fef3c7", isPercent: true },
   { key: "newContacts", title: "New Contacts", suffix: "added this month", icon: <RiseOutlined />, color: "#8b5cf6", bg: "#ede9fe" },
 ];
 
@@ -29,7 +30,7 @@ const MarketingPage = () => {
   return (
     <div className="marketing-page">
       {/* Header */}
-      <div className="page-header-container">
+      <div className="page-header-container" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div>
           <Title level={2} style={{ margin: 0, fontWeight: 700 }}>
             Marketing Hub
@@ -38,6 +39,13 @@ const MarketingPage = () => {
             Message and call customers, run local ads, and grow Bharati Sweets' digital presence.
           </Text>
         </div>
+        <Tag
+          icon={stats?.whatsappApiConfigured ? <CheckCircleOutlined /> : <WhatsAppOutlined />}
+          color={stats?.whatsappApiConfigured ? "success" : "blue"}
+          style={{ borderRadius: 10, padding: "4px 12px", fontWeight: 600, fontSize: 12 }}
+        >
+          {stats?.whatsappApiConfigured ? "WhatsApp Cloud API: Connected" : "WhatsApp Web Guided Mode"}
+        </Tag>
       </div>
 
       {/* Stats Row */}
@@ -75,7 +83,7 @@ const MarketingPage = () => {
           {
             key: "customers",
             label: <Space><TeamOutlined />Customers (WhatsApp & Call)</Space>,
-            children: <CustomerListTab onCampaignSent={refetchStats} />,
+            children: <CustomerListTab onCampaignSent={refetchStats} whatsappApiConfigured={Boolean(stats?.whatsappApiConfigured)} />,
           },
           {
             key: "reminders",

@@ -11,6 +11,7 @@ import {
 } from "@ant-design/icons";
 import { AD_OBJECTIVES } from "../config";
 import { copyToClipboard } from "../helpers";
+import useFetch from "../../../hooks/useFetch";
 import "../MarketingPage.css";
 
 const { Title, Text } = Typography;
@@ -21,21 +22,31 @@ const SocialAdsTab = () => {
   const [adCaption, setAdCaption] = useState(
     "🍬 Fresh & Traditional Sweets by Bharati Sweets!\n\n✅ Handcrafted daily\n✅ Bulk orders for weddings & events\n✅ Delivery available\n\n📍 Visit us today or call to order!"
   );
-  const [location, setLocation] = useState("Bhubaneswar, Odisha");
+  const [location, setLocation] = useState(
+    () => localStorage.getItem("bharati_shop_location") || "Bhubaneswar, Odisha"
+  );
+  const [shopPhone, setShopPhone] = useState(
+    () => localStorage.getItem("bharati_shop_phone") || ""
+  );
   const [radius, setRadius] = useState(50);
   const [objective, setObjective] = useState("AWARENESS");
   const [budget, setBudget] = useState(200);
   const [adPlatform, setAdPlatform] = useState("both");
 
+  const { data: savedTemplates } = useFetch("/marketing/templates", { silent: true });
+
   // Estimated reach (rough approximation)
   const estimatedReach = Math.round(radius * radius * 3.14 * 8);
 
   const appendPhoneCTA = () => {
-    if (adCaption.includes("📞 Call to Order:")) {
+    if (adCaption.includes("📞 Call to Order:") || adCaption.includes("💬 WhatsApp Orders Welcome!")) {
       message.info("Contact CTA is already present in your ad caption.");
       return;
     }
-    setAdCaption((prev) => `${prev.trim()}\n\n📞 Call to Order: +91 98765 43210\n💬 WhatsApp Orders Welcome!\n📍 Bharati Sweets, Odisha`);
+    const phoneLine = shopPhone.trim()
+      ? `\n\n📞 Call to Order: ${shopPhone.trim()}`
+      : "\n\n📞 Call or DM us to Order!";
+    setAdCaption((prev) => `${prev.trim()}${phoneLine}\n💬 WhatsApp Orders Welcome!\n📍 Bharati Sweets, ${location || "Odisha"}`);
     message.success("Call & contact info added to ad caption!");
   };
 
@@ -78,12 +89,14 @@ const SocialAdsTab = () => {
 
   const selectedObjective = AD_OBJECTIVES.find((o) => o.value === objective);
 
-  // Quick-fill templates (minimal fallback)
-  const quickFillTemplates = [
+  // Quick-fill templates (live from Marketing Templates, with fallback)
+  const fallbackTemplates = [
     { id: 1, title: "Festival Greetings", content: "🎉 Bharati Sweets wishes you a joyful celebration!\n\nIndulge in our handcrafted sweets this festive season. 🍬 Fresh. Traditional. Delicious.\n\n📍 Visit us or call to place your order." },
     { id: 2, title: "Wedding Orders", content: "💍 Planning a wedding or special event?\n\nTrust Bharati Sweets for premium bulk orders with custom packaging.\n\n✅ Freshly made on order\n✅ Attractive gift wrapping\n✅ Deliveries across the city" },
     { id: 3, title: "New Launch", content: "🌟 New Arrival at Bharati Sweets!\n\nWe're excited to introduce our latest creation — made with finest ingredients and traditional recipes.\n\nBe the first to taste it!" },
   ];
+  const quickFillTemplates =
+    savedTemplates && savedTemplates.length > 0 ? savedTemplates.slice(0, 4) : fallbackTemplates;
 
   return (
     <Row gutter={[28, 28]}>
@@ -127,7 +140,7 @@ const SocialAdsTab = () => {
                 <Text type="secondary" style={{ fontSize: 12 }}>Quick fill: </Text>
                 {quickFillTemplates.map((t) => (
                   <Button
-                    key={t.id}
+                    key={t._id || t.id}
                     size="small"
                     className="quick-fill-btn"
                     onClick={() => setAdCaption(t.content)}
@@ -147,22 +160,41 @@ const SocialAdsTab = () => {
             </div>
           </div>
 
-          {/* Location + Radius */}
-          <Row gutter={24} style={{ marginBottom: 20 }}>
-            <Col xs={24} md={12}>
+          {/* Location + Shop Phone + Radius */}
+          <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
+            <Col xs={24} sm={12} md={8}>
               <Text strong className="text-label">
                 <EnvironmentOutlined style={{ marginRight: 6, color: "#ef4444" }} />
                 Location (City / Area)
               </Text>
               <Input
                 value={location}
-                onChange={(e) => setLocation(e.target.value)}
+                onChange={(e) => {
+                  setLocation(e.target.value);
+                  localStorage.setItem("bharati_shop_location", e.target.value);
+                }}
                 placeholder="e.g. Bhubaneswar, Odisha"
                 className="ad-location-input"
                 prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
               />
             </Col>
-            <Col xs={24} md={12}>
+            <Col xs={24} sm={12} md={8}>
+              <Text strong className="text-label">
+                <PhoneOutlined style={{ marginRight: 6, color: "#0284c7" }} />
+                Shop Contact Phone
+              </Text>
+              <Input
+                value={shopPhone}
+                onChange={(e) => {
+                  setShopPhone(e.target.value);
+                  localStorage.setItem("bharati_shop_phone", e.target.value);
+                }}
+                placeholder="e.g. +91 98765 43210"
+                className="ad-location-input"
+                prefix={<PhoneOutlined style={{ color: "#94a3b8" }} />}
+              />
+            </Col>
+            <Col xs={24} md={8}>
               <Text strong className="text-label">
                 📏 Radius: <span className="text-blue fw-800">{radius} km</span>
               </Text>
@@ -184,7 +216,7 @@ const SocialAdsTab = () => {
             <Text strong className="text-label">🎯 Campaign Objective</Text>
             <Row gutter={[10, 10]}>
               {AD_OBJECTIVES.map((obj) => (
-                <Col xs={12} sm={8} key={obj.value} style={{ flex: "0 0 20%", maxWidth: "20%" }}>
+                <Col xs={12} sm={8} md={4} lg={4} key={obj.value} style={{ minWidth: 110 }}>
                   <div
                     onClick={() => setObjective(obj.value)}
                     className={`ad-objective-card ${objective === obj.value ? "ad-objective-active" : "ad-objective-inactive"}`}

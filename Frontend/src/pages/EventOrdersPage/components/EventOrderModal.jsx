@@ -28,8 +28,14 @@ const EventOrderModal = memo(({ visible, item, inventoryItems = [], purposeOptio
         const initialAdvance = item.advancePayment ?? item.advancePaid ?? item.paidAmount ?? (item.payments || []).reduce((sum, p) => sum + Number(p.amount || 0), 0) ?? 0;
         const initialMethod = item.advancePaymentMethod ?? item.paymentMethod ?? (item.payments && item.payments[0]?.method) ?? "cash";
 
+        const normalizedItems = (item.items || []).map((it) => ({
+          ...it,
+          itemId: it.itemId?._id || it.itemId,
+        }));
+
         form.setFieldsValue({
           ...item,
+          items: normalizedItems.length > 0 ? normalizedItems : [{}],
           deliveryDate: dayjs(item.deliveryDate || item.eventDate),
           phone: item.customerPhone || item.phone,
           advancePayment: initialAdvance,
@@ -280,19 +286,37 @@ const EventOrderModal = memo(({ visible, item, inventoryItems = [], purposeOptio
           )}
         </Form.List>
 
-        {/* 1 Packet Total */}
+        {/* 1 Packet & Grand Total Summary */}
         <Form.Item noStyle shouldUpdate>
           {({ getFieldValue }) => {
             const items = getFieldValue("items") || [];
-            const total = items.reduce((sum, item) => sum + ((Number(item?.price) || 0) * (Number(item?.quantity) || 0)), 0);
-            return total > 0 ? (
+            const packets = Number(getFieldValue("packets") || 1);
+            const discount = Number(getFieldValue("discount") || 0);
+            const advance = Number(getFieldValue("advancePayment") || 0);
+            const perPacketTotal = items.reduce((sum, item) => sum + ((Number(item?.price) || 0) * (Number(item?.quantity) || 0)), 0);
+            const grandTotal = Math.max(0, (perPacketTotal - discount) * packets);
+            const balanceDue = Math.max(0, grandTotal - advance);
+            return perPacketTotal > 0 ? (
               <div style={{
-                marginTop: 12, padding: "10px 16px", borderRadius: 8,
+                marginTop: 12, padding: "12px 16px", borderRadius: 10,
                 background: "#f0fdf4", border: "1px solid #bbf7d0",
-                display: "flex", justifyContent: "space-between", alignItems: "center"
+                display: "flex", flexDirection: "column", gap: 6
               }}>
-                <Text strong style={{ color: "#166534" }}>1 Packet Price ({items.filter(i => i?.price && i?.quantity).length} sweets)</Text>
-                <Text strong style={{ color: "#166534", fontSize: 16 }}>₹{total}</Text>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <Text style={{ color: "#166534", fontSize: 13 }}>
+                    1 Packet Price ({items.filter(i => i?.price && i?.quantity).length} items) × {packets} pkt{packets > 1 ? "s" : ""}
+                    {discount > 0 ? ` (− ₹${discount}/pkt)` : ""}
+                  </Text>
+                  <Text strong style={{ color: "#166534", fontSize: 14 }}>₹{perPacketTotal.toLocaleString("en-IN")} / pkt</Text>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px dashed #86efac", paddingTop: 6 }}>
+                  <Text strong style={{ color: "#14532d", fontSize: 15 }}>Grand Total</Text>
+                  <Text strong style={{ color: "#14532d", fontSize: 18 }}>₹{grandTotal.toLocaleString("en-IN")}</Text>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Balance Due (after ₹{advance.toLocaleString("en-IN")} paid/advance)</Text>
+                  <Text strong style={{ color: balanceDue > 0 ? "#dc2626" : "#16a34a", fontSize: 13 }}>₹{balanceDue.toLocaleString("en-IN")}</Text>
+                </div>
               </div>
             ) : null;
           }}
@@ -302,16 +326,20 @@ const EventOrderModal = memo(({ visible, item, inventoryItems = [], purposeOptio
           <Input.TextArea rows={2} />
         </Form.Item>
 
-        <Divider>Advance Payment & Method</Divider>
+        <Divider>{item ? "Paid Amount (Managed via Pay Button)" : "Advance Payment & Method"}</Divider>
         <Row gutter={16}>
           <Col xs={12} sm={12}>
-            <Form.Item name="advancePayment" label="Advance Payment (₹)">
-              <InputNumber prefix="₹" style={{ width: "100%" }} min={0} />
+            <Form.Item
+              name="advancePayment"
+              label={item ? "Total Paid So Far (₹)" : "Advance Payment (₹)"}
+              extra={item ? "Use the Pay button on the order row to add or update payments." : null}
+            >
+              <InputNumber prefix="₹" style={{ width: "100%" }} min={0} disabled={Boolean(item)} />
             </Form.Item>
           </Col>
           <Col xs={12} sm={12}>
             <Form.Item name="advancePaymentMethod" label="Payment Method">
-              <Select placeholder="Select method">
+              <Select placeholder="Select method" disabled={Boolean(item)}>
                 <Option value="cash">Cash</Option>
                 <Option value="phonepay">PhonePe</Option>
                 <Option value="gpay">Google Pay</Option>
