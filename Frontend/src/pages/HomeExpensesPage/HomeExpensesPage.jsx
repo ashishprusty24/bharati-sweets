@@ -595,12 +595,21 @@ const HomeExpensesPage = () => {
   return (
     <div>
       {/* ── TOP RIGHT ACTION BAR ── */}
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: isMobile ? "stretch" : "flex-end",
+          gap: 10,
+          flexWrap: "wrap",
+          marginBottom: 16,
+        }}
+      >
         <Button
           size="large"
           icon={<FilePdfOutlined />}
           onClick={handleDownloadPDF}
           style={{
+            flex: isMobile ? "1 1 140px" : "none",
             height: 42,
             padding: "0 18px",
             borderRadius: 12,
@@ -617,6 +626,7 @@ const HomeExpensesPage = () => {
           icon={<PlusOutlined />}
           onClick={openAddModal}
           style={{
+            flex: isMobile ? "1 1 160px" : "none",
             height: 42,
             padding: "0 24px",
             borderRadius: 12,
@@ -634,13 +644,13 @@ const HomeExpensesPage = () => {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fit, minmax(210px, 1fr))",
+          gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fit, minmax(250px, 1fr))",
           gap: 14,
           marginBottom: 20,
         }}
       >
         {/* Card 1: Total Period Expenses */}
-        <div>
+        <div style={{ minWidth: 0 }}>
           <Card
             bordered={false}
             style={{
@@ -650,6 +660,7 @@ const HomeExpensesPage = () => {
               border: "1px solid #f1f5f9",
               padding: 0,
               height: "100%",
+              overflow: "hidden",
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between"
@@ -660,16 +671,16 @@ const HomeExpensesPage = () => {
               <div style={{ width: 38, height: 38, borderRadius: 10, background: "#f3e8ff", color: "#8b5cf6", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, marginBottom: 8 }}>
                 <WalletOutlined />
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
                 <Text style={{ color: "#94a3b8", fontWeight: 600, fontSize: 11, letterSpacing: "0.4px" }}>TOTAL PERIOD EXPENSES</Text>
                 {filterCategory === "all" && (
                   <Tooltip title="Net actual outflow. Excludes staff salary (shown separately), credit card/loan borrowings (counted when bills/repayments are paid), and home intake.">
-                    <Tag color="purple" style={{ margin: 0, fontSize: 10, borderRadius: 6, padding: "0 4px", fontWeight: 600 }}>Net Outflow</Tag>
+                    <Tag color="purple" style={{ margin: 0, fontSize: 10, borderRadius: 6, padding: "0 6px", fontWeight: 600 }}>Net Outflow</Tag>
                   </Tooltip>
                 )}
               </div>
               <div style={{ marginTop: 2 }}>
-                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: 22, color: "#0f172a" }}>
+                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: "clamp(19px, 1.5vw, 22px)", lineHeight: 1.25, wordBreak: "break-word", color: "#0f172a" }}>
                   ₹{totalAmount.toLocaleString("en-IN")}
                 </Title>
               </div>
@@ -682,7 +693,7 @@ const HomeExpensesPage = () => {
         </div>
 
         {/* Card 2: Home Intake Balance */}
-        <div>
+        <div style={{ minWidth: 0 }}>
           <Card
             bordered={false}
             style={{
@@ -690,7 +701,8 @@ const HomeExpensesPage = () => {
               background: "#ffffff",
               boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
               border: "1px solid #f1f5f9",
-              height: "100%"
+              height: "100%",
+              overflow: "hidden",
             }}
             bodyStyle={{ padding: 14 }}
           >
@@ -721,25 +733,38 @@ const HomeExpensesPage = () => {
             <div style={{ marginTop: 8 }}>
               <Text style={{ color: "#ec4899", fontWeight: 700, fontSize: 11, letterSpacing: "0.4px" }}>HOME INTAKE BALANCE</Text>
               <div style={{ marginTop: 2 }}>
-                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: 22, color: (summary?.homeIntakeSummary?.remaining?.total || 0) >= 0 ? "#0f172a" : "#e11d48" }}>
+                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: "clamp(19px, 1.5vw, 22px)", lineHeight: 1.25, wordBreak: "break-word", color: (summary?.homeIntakeSummary?.remaining?.total || 0) >= 0 ? "#0f172a" : "#e11d48" }}>
                   ₹{(summary?.homeIntakeSummary?.remaining?.total || 0).toLocaleString("en-IN")}
                 </Title>
                 <Text style={{ color: "#94a3b8", fontSize: 10, display: "block" }}>Remaining Balance</Text>
               </div>
               {summary?.homeIntakeSummary?.openingBalance?.total > 0 && (
-                <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                  <Tag color="magenta" style={{ fontSize: 10, borderRadius: 8, padding: "1px 6px", margin: 0, fontWeight: 600 }}>
+                <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", maxWidth: "100%" }}>
+                  <Tag
+                    color="magenta"
+                    style={{
+                      fontSize: 10,
+                      borderRadius: 8,
+                      padding: "2px 8px",
+                      margin: 0,
+                      fontWeight: 600,
+                      whiteSpace: "normal",
+                      height: "auto",
+                      lineHeight: 1.35,
+                      maxWidth: "100%",
+                    }}
+                  >
                     Base from {dayjs(summary.homeIntakeSummary.openingBalance.effectiveDate).format("DD MMM")}: 💵 ₹{(summary.homeIntakeSummary.openingBalance.cash || 0).toLocaleString("en-IN")} | 🏦 ₹{(summary.homeIntakeSummary.openingBalance.bank || 0).toLocaleString("en-IN")}
                   </Tag>
                 </div>
               )}
             </div>
             <div style={{ borderTop: "1px dashed #f1f5f9", marginTop: 8, paddingTop: 6 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, marginBottom: 2 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "2px 8px", fontSize: 10.5, marginBottom: 2 }}>
                 <span style={{ color: "#10b981", fontWeight: 700 }}>📥 Received: ₹{(summary?.homeIntakeSummary?.totalReceived || 0).toLocaleString("en-IN")}</span>
                 <span style={{ color: "#ef4444", fontWeight: 700 }}>📤 Spent: ₹{(summary?.homeIntakeSummary?.totalSpent || 0).toLocaleString("en-IN")}</span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "2px 8px", fontSize: 10.5 }}>
                 <span style={{ color: "#10b981", fontWeight: 600 }}>💵 Cash: ₹{(summary?.homeIntakeSummary?.remaining?.cash || 0).toLocaleString("en-IN")}</span>
                 <span style={{ color: "#3b82f6", fontWeight: 600 }}>🏦 Bank: ₹{(summary?.homeIntakeSummary?.remaining?.bank || 0).toLocaleString("en-IN")}</span>
               </div>
@@ -748,7 +773,7 @@ const HomeExpensesPage = () => {
         </div>
 
         {/* Card 3: Staff Salary */}
-        <div>
+        <div style={{ minWidth: 0 }}>
           <Card
             bordered={false}
             style={{
@@ -756,7 +781,8 @@ const HomeExpensesPage = () => {
               background: "#ffffff",
               boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
               border: "1px solid #f1f5f9",
-              height: "100%"
+              height: "100%",
+              overflow: "hidden",
             }}
             bodyStyle={{ padding: 14 }}
           >
@@ -769,7 +795,7 @@ const HomeExpensesPage = () => {
             <div style={{ marginTop: 8 }}>
               <Text style={{ color: "#94a3b8", fontWeight: 600, fontSize: 11, letterSpacing: "0.4px" }}>STAFF SALARY</Text>
               <div style={{ marginTop: 2 }}>
-                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: 22, color: "#0f172a" }}>
+                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: "clamp(19px, 1.5vw, 22px)", lineHeight: 1.25, wordBreak: "break-word", color: "#0f172a" }}>
                   ₹{staffSalarySum.toLocaleString("en-IN")}
                 </Title>
               </div>
@@ -784,7 +810,7 @@ const HomeExpensesPage = () => {
         </div>
 
         {/* Card 4: Supplier Payment */}
-        <div>
+        <div style={{ minWidth: 0 }}>
           <Card
             bordered={false}
             style={{
@@ -792,7 +818,8 @@ const HomeExpensesPage = () => {
               background: "#ffffff",
               boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
               border: "1px solid #f1f5f9",
-              height: "100%"
+              height: "100%",
+              overflow: "hidden",
             }}
             bodyStyle={{ padding: 14 }}
           >
@@ -805,7 +832,7 @@ const HomeExpensesPage = () => {
             <div style={{ marginTop: 8 }}>
               <Text style={{ color: "#94a3b8", fontWeight: 600, fontSize: 11, letterSpacing: "0.4px" }}>SUPPLIER PAYMENT</Text>
               <div style={{ marginTop: 2 }}>
-                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: 22, color: "#0f172a" }}>
+                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: "clamp(19px, 1.5vw, 22px)", lineHeight: 1.25, wordBreak: "break-word", color: "#0f172a" }}>
                   ₹{(supplierPaySum || 0).toLocaleString("en-IN")}
                 </Title>
               </div>
@@ -820,7 +847,7 @@ const HomeExpensesPage = () => {
         </div>
 
         {/* Card 5: CC Details (Credit Cards & CC Loan) */}
-        <div>
+        <div style={{ minWidth: 0 }}>
           <Card
             bordered={false}
             style={{
@@ -829,14 +856,15 @@ const HomeExpensesPage = () => {
               boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
               border: "1px solid #ccfbf1",
               height: "100%",
+              overflow: "hidden",
             }}
             bodyStyle={{ padding: 14 }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
               <div style={{ width: 38, height: 38, borderRadius: 10, background: "#fee2e2", color: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>
                 <CreditCardOutlined />
               </div>
-              <Space size={4}>
+              <Space size={4} wrap>
                 <Tag
                   color="red"
                   style={{ margin: 0, fontSize: 10, borderRadius: 6, cursor: "pointer", fontWeight: 600 }}
@@ -856,7 +884,7 @@ const HomeExpensesPage = () => {
             <div style={{ marginTop: 8 }}>
               <Text style={{ color: "#0f766e", fontWeight: 700, fontSize: 11, letterSpacing: "0.4px" }}>CC DETAILS (PAYABLES)</Text>
               <div style={{ marginTop: 2 }}>
-                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: 22, color: totalCCLiability > 0 ? "#dc2626" : "#0f172a" }}>
+                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: "clamp(19px, 1.5vw, 22px)", lineHeight: 1.25, wordBreak: "break-word", color: totalCCLiability > 0 ? "#dc2626" : "#0f172a" }}>
                   ₹{totalCCLiability.toLocaleString("en-IN")}
                 </Title>
                 <Text style={{ color: "#94a3b8", fontSize: 10, display: "block" }}>
@@ -865,15 +893,15 @@ const HomeExpensesPage = () => {
               </div>
             </div>
             <div style={{ borderTop: "1px dashed #ccfbf1", marginTop: 8, paddingTop: 6 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, marginBottom: 2 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "2px 8px", fontSize: 10.5, marginBottom: 2 }}>
                 <span style={{ color: "#ef4444", fontWeight: 700 }}>💳 Card Due: ₹{ccCardOutstanding.toLocaleString("en-IN")}</span>
                 <span style={{ color: "#0d7377", fontWeight: 700 }}>🏦 Loan: ₹{ccLoanUtilized.toLocaleString("en-IN")}</span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10 }}>
-                <span style={{ color: "#64748b" }}>Period Card: ₹{periodCCSpent.toLocaleString("en-IN")} / Bill: ₹{periodCCBillPaid.toLocaleString("en-IN")}</span>
+              <div style={{ fontSize: 10.5, color: "#64748b", lineHeight: 1.4 }}>
+                Period Card: ₹{periodCCSpent.toLocaleString("en-IN")} / Bill: ₹{periodCCBillPaid.toLocaleString("en-IN")}
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10 }}>
-                <span style={{ color: "#64748b" }}>Period Loan: ₹{periodCCLoanSpent.toLocaleString("en-IN")} / Repaid: ₹{periodCCLoanRepaid.toLocaleString("en-IN")}</span>
+              <div style={{ fontSize: 10.5, color: "#64748b", lineHeight: 1.4 }}>
+                Period Loan: ₹{periodCCLoanSpent.toLocaleString("en-IN")} / Repaid: ₹{periodCCLoanRepaid.toLocaleString("en-IN")}
               </div>
             </div>
           </Card>
@@ -939,7 +967,14 @@ const HomeExpensesPage = () => {
               setDatePreset("custom");
               setDateRange(dates);
             }}
-            style={{ height: 38, borderRadius: 18, background: "#ffffff", border: "1px solid #e2e8f0" }}
+            style={{
+              height: 38,
+              borderRadius: 18,
+              background: "#ffffff",
+              border: "1px solid #e2e8f0",
+              width: isMobile ? "100%" : "auto",
+              maxWidth: "100%",
+            }}
             format="DD MMM YYYY"
           />
         </Col>

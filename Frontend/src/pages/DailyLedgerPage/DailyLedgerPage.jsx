@@ -885,7 +885,7 @@ const DailyLedgerPage = () => {
             </Button>
           </div>
         ) : (
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
             <Button
               onClick={() => setAnalyticsModalOpen(true)}
               icon={<TrophyOutlined style={{ color: "#f59e0b" }} />}
