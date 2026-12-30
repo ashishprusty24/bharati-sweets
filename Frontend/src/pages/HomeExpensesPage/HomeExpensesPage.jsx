@@ -9,10 +9,12 @@ import {
   TeamOutlined, ShoppingOutlined, CreditCardOutlined, UserOutlined,
   WalletOutlined, BankOutlined, SearchOutlined, CalendarOutlined,
   BellOutlined, ArrowUpOutlined, FolderOutlined, DollarOutlined,
-  SettingOutlined
+  SettingOutlined, FilePdfOutlined
 } from "@ant-design/icons";
 import dayjs from "dayjs";
+import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
+import { exportReportPDF, formatPdfCurrency } from "../../utils/pdfExport";
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -67,6 +69,7 @@ const Sparkline = ({ color }) => {
 const HomeExpensesPage = () => {
   const screens = useBreakpoint();
   const isMobile = !screens.md;
+  const navigate = useNavigate();
 
   const [expenses, setExpenses] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -198,6 +201,19 @@ const HomeExpensesPage = () => {
     fetchSummary();
   }, [dateRange, datePreset]);
 
+  const refreshCCData = async () => {
+    try {
+      const [loanData, cardData] = await Promise.all([
+        api.get("/cc-loans"),
+        api.get("/credit-cards"),
+      ]);
+      setCcLoanAccounts(loanData || []);
+      setCreditCards(cardData || []);
+    } catch (err) {
+      console.error("Failed to fetch CC Loan / Credit Card accounts:", err);
+    }
+  };
+
   // Fetch effective cutoff date and CC Loan / Credit Card accounts on mount
   useEffect(() => {
     const fetchInitialData = async () => {
@@ -212,16 +228,7 @@ const HomeExpensesPage = () => {
       } catch (err) {
         console.error("Failed to fetch opening balance setting:", err);
       }
-      try {
-        const [loanData, cardData] = await Promise.all([
-          api.get("/cc-loans"),
-          api.get("/credit-cards"),
-        ]);
-        setCcLoanAccounts(loanData || []);
-        setCreditCards(cardData || []);
-      } catch (err) {
-        console.error("Failed to fetch CC Loan / Credit Card accounts:", err);
-      }
+      await refreshCCData();
     };
     fetchInitialData();
   }, []);
@@ -306,6 +313,7 @@ const HomeExpensesPage = () => {
       form.resetFields();
       fetchExpenses();
       fetchSummary();
+      refreshCCData();
     } catch (err) {
       if (err.errorFields) return;
       message.error(err.response?.data?.message || "Failed to save expense");
@@ -320,6 +328,7 @@ const HomeExpensesPage = () => {
       message.success("Expense deleted");
       fetchExpenses();
       fetchSummary();
+      refreshCCData();
     } catch (err) {
       message.error("Failed to delete expense");
     }
@@ -516,10 +525,92 @@ const HomeExpensesPage = () => {
   const staffPct = staffShareDenom > 0 ? Math.round((staffSalarySum / staffShareDenom) * 100) : 0;
   const supplierPct = totalAmount > 0 ? Math.round((supplierPaySum / totalAmount) * 100) : 0;
 
+  const ccCardOutstanding = useMemo(
+    () => (creditCards || []).reduce((s, c) => s + (Number(c.currentOutstanding) || 0), 0),
+    [creditCards]
+  );
+  const ccLoanUtilized = useMemo(
+    () => (ccLoanAccounts || []).reduce((s, l) => s + (Number(l.currentUtilized) || 0), 0),
+    [ccLoanAccounts]
+  );
+  const totalCCLiability = ccCardOutstanding + ccLoanUtilized;
+  const periodCCSpent = summary?.homeIntakeSummary?.spent?.creditCard || 0;
+  const periodCCLoanSpent = summary?.homeIntakeSummary?.spent?.ccLoan || 0;
+  const periodCCBillPaid = summary?.byCategory?.credit_card_bill || 0;
+  const periodCCLoanRepaid = summary?.byCategory?.cc_loan_repayment || 0;
+
+  const handleDownloadPDF = () => {
+    const periodLabel =
+      datePreset === "all"
+        ? "All Time"
+        : dateRange?.[0] && dateRange?.[1]
+        ? `${dateRange[0].format("DD MMM YYYY")} to ${dateRange[1].format("DD MMM YYYY")}`
+        : "Selected Period";
+    const categoryLabel =
+      filterCategory === "all"
+        ? "All Categories"
+        : CATEGORY_CONFIG[filterCategory]?.label || filterCategory;
+
+    exportReportPDF({
+      title: "Expenses & Home Intake Report",
+      subtitle: `Period: ${periodLabel} | Category: ${categoryLabel} | Entries: ${filteredExpenses.length}`,
+      filename: `expenses-report-${dayjs().format("YYYY-MM-DD")}.pdf`,
+      summaryItems: [
+        { label: "Period Net Outflows", value: formatPdfCurrency(totalAmount) },
+        {
+          label: "Home Intake Balance",
+          value: formatPdfCurrency(summary?.homeIntakeSummary?.remaining?.total || 0),
+        },
+        { label: "Staff Salary (Period)", value: formatPdfCurrency(staffSalarySum) },
+        { label: "Supplier Payments", value: formatPdfCurrency(supplierPaySum) },
+        { label: "CC & Loan Liability", value: formatPdfCurrency(totalCCLiability) },
+        { label: "Filtered Entries", value: String(filteredExpenses.length) },
+      ],
+      sections: [
+        {
+          heading: "Expense & Intake Ledger",
+          columns: [
+            { key: "date", label: "Date", width: 72 },
+            { key: "description", label: "Description", width: 145 },
+            { key: "category", label: "Category", width: 92 },
+            { key: "paymentSource", label: "Paid From", width: 95 },
+            { key: "amount", label: "Amount", width: 78, align: "right" },
+            { key: "notes", label: "Notes", width: 93 },
+          ],
+          rows: filteredExpenses.map((e) => ({
+            date: dayjs(e.date).format("DD MMM YYYY"),
+            description: e.description || "-",
+            category: CATEGORY_CONFIG[e.category]?.label || e.category || "Other",
+            paymentSource: SOURCE_CONFIG[e.paymentSource]?.label || e.paymentSource || "Home Cash",
+            amount: formatPdfCurrency(e.amount || 0),
+            notes: e.notes || "-",
+          })),
+          footerText: `Filtered Entries: ${filteredExpenses.length} | Period Total Outflows: ${formatPdfCurrency(totalAmount)}`,
+          emptyText: "No expense entries found for the selected filter.",
+        },
+      ],
+    });
+  };
+
   return (
     <div>
       {/* ── TOP RIGHT ACTION BAR ── */}
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
+        <Button
+          size="large"
+          icon={<FilePdfOutlined />}
+          onClick={handleDownloadPDF}
+          style={{
+            height: 42,
+            padding: "0 18px",
+            borderRadius: 12,
+            fontWeight: 600,
+            borderColor: "#4a151b",
+            color: "#4a151b",
+          }}
+        >
+          Download PDF
+        </Button>
         <Button
           type="primary"
           size="large"
@@ -539,10 +630,17 @@ const HomeExpensesPage = () => {
         </Button>
       </div>
 
-      {/* ── 1. METRIC CARDS ROW (4 CARDS) ── */}
-      <Row gutter={[14, 14]} style={{ marginBottom: 20 }}>
+      {/* ── 1. METRIC CARDS ROW (5 CARDS) ── */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fit, minmax(210px, 1fr))",
+          gap: 14,
+          marginBottom: 20,
+        }}
+      >
         {/* Card 1: Total Period Expenses */}
-        <Col xs={24} sm={12} lg={6}>
+        <div>
           <Card
             bordered={false}
             style={{
@@ -581,10 +679,10 @@ const HomeExpensesPage = () => {
             </div>
             <Sparkline color="#8b5cf6" />
           </Card>
-        </Col>
+        </div>
 
         {/* Card 2: Home Intake Balance */}
-        <Col xs={24} sm={12} lg={6}>
+        <div>
           <Card
             bordered={false}
             style={{
@@ -647,10 +745,10 @@ const HomeExpensesPage = () => {
               </div>
             </div>
           </Card>
-        </Col>
+        </div>
 
         {/* Card 3: Staff Salary */}
-        <Col xs={24} sm={12} lg={6}>
+        <div>
           <Card
             bordered={false}
             style={{
@@ -683,10 +781,10 @@ const HomeExpensesPage = () => {
               </Text>
             </div>
           </Card>
-        </Col>
+        </div>
 
         {/* Card 4: Supplier Payment */}
-        <Col xs={24} sm={12} lg={6}>
+        <div>
           <Card
             bordered={false}
             style={{
@@ -719,8 +817,68 @@ const HomeExpensesPage = () => {
               </Text>
             </div>
           </Card>
-        </Col>
-      </Row>
+        </div>
+
+        {/* Card 5: CC Details (Credit Cards & CC Loan) */}
+        <div>
+          <Card
+            bordered={false}
+            style={{
+              borderRadius: 16,
+              background: "linear-gradient(135deg, #ffffff 0%, #f0fdfa 100%)",
+              boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
+              border: "1px solid #ccfbf1",
+              height: "100%",
+            }}
+            bodyStyle={{ padding: 14 }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: "#fee2e2", color: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>
+                <CreditCardOutlined />
+              </div>
+              <Space size={4}>
+                <Tag
+                  color="red"
+                  style={{ margin: 0, fontSize: 10, borderRadius: 6, cursor: "pointer", fontWeight: 600 }}
+                  onClick={() => navigate("/credit-cards")}
+                >
+                  Cards
+                </Tag>
+                <Tag
+                  color="cyan"
+                  style={{ margin: 0, fontSize: 10, borderRadius: 6, cursor: "pointer", fontWeight: 600 }}
+                  onClick={() => navigate("/cc-loans")}
+                >
+                  CC Loan
+                </Tag>
+              </Space>
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <Text style={{ color: "#0f766e", fontWeight: 700, fontSize: 11, letterSpacing: "0.4px" }}>CC DETAILS (PAYABLES)</Text>
+              <div style={{ marginTop: 2 }}>
+                <Title level={3} style={{ margin: 0, fontWeight: 800, fontSize: 22, color: totalCCLiability > 0 ? "#dc2626" : "#0f172a" }}>
+                  ₹{totalCCLiability.toLocaleString("en-IN")}
+                </Title>
+                <Text style={{ color: "#94a3b8", fontSize: 10, display: "block" }}>
+                  Total Card Due + CC Loan Used
+                </Text>
+              </div>
+            </div>
+            <div style={{ borderTop: "1px dashed #ccfbf1", marginTop: 8, paddingTop: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, marginBottom: 2 }}>
+                <span style={{ color: "#ef4444", fontWeight: 700 }}>💳 Card Due: ₹{ccCardOutstanding.toLocaleString("en-IN")}</span>
+                <span style={{ color: "#0d7377", fontWeight: 700 }}>🏦 Loan: ₹{ccLoanUtilized.toLocaleString("en-IN")}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10 }}>
+                <span style={{ color: "#64748b" }}>Period Card: ₹{periodCCSpent.toLocaleString("en-IN")} / Bill: ₹{periodCCBillPaid.toLocaleString("en-IN")}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10 }}>
+                <span style={{ color: "#64748b" }}>Period Loan: ₹{periodCCLoanSpent.toLocaleString("en-IN")} / Repaid: ₹{periodCCLoanRepaid.toLocaleString("en-IN")}</span>
+              </div>
+            </div>
+          </Card>
+        </div>
+      </div>
 
       {/* ── 3. SEARCH & CONTROLS ROW A ── */}
       <Row gutter={[16, 12]} align="middle" style={{ marginBottom: 14 }}>

@@ -74,6 +74,16 @@ const VendorsPage = () => {
     return d.isBetween(dateRange[0].startOf("day"), dateRange[1].endOf("day"), null, "[]");
   };
 
+  const allVendorTypes = useMemo(() => {
+    const map = new Map(vendorTypes.map((t) => [t.value, t]));
+    (vendors || []).forEach((v) => {
+      if (v.type && !map.has(v.type)) {
+        map.set(v.type, { value: v.type, label: v.type });
+      }
+    });
+    return Array.from(map.values());
+  }, [vendors]);
+
   const filteredVendors = useMemo(() => {
     if (!vendors) return [];
     return vendors.filter((v) => {
@@ -256,11 +266,12 @@ const VendorsPage = () => {
               />
               <Select
                 value={typeFilter}
-                onChange={setTypeFilter}
-                style={{ width: 180, height: 42 }}
+                onChange={(val) => setTypeFilter(val || "all")}
+                allowClear
+                style={{ width: 190, height: 42 }}
               >
                 <Option value="all">All Vendor Types</Option>
-                {vendorTypes.map((t) => (
+                {allVendorTypes.map((t) => (
                   <Option key={t.value} value={t.value}>{t.label}</Option>
                 ))}
               </Select>

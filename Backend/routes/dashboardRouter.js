@@ -98,4 +98,13 @@ router.post("/sip-splits", async (req, res) => {
   }
 });
 
+router.delete("/sip-splits/:month", async (req, res) => {
+  try {
+    const data = await dashboardController.deleteSipSplit(req.params.month);
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+});
+
 module.exports = router;

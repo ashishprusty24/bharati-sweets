@@ -1,5 +1,6 @@
 const CreditCard = require("../models/CreditCard");
 const Vendor = require("../models/Vendor");
+const CCLoan = require("../models/CCLoan");
 
 const getAllCards = () => {
   return new Promise(async (resolve, reject) => {
@@ -251,16 +252,44 @@ const deleteBillPayment = (cardId, paymentId) => {
         // Cascade delete corresponding HomeExpense
         try {
           const HomeExpense = require("../models/HomeExpense");
-          const targetDate = dayjs(pDate).startOf("day").toDate();
-          const nextDay = dayjs(pDate).endOf("day").toDate();
-          await HomeExpense.findOneAndDelete({
-            creditCardId: card._id,
-            amount: pAmount,
-            category: "credit_card_bill",
-            date: { $gte: targetDate, $lte: nextDay },
-          });
+          let deletedExp = null;
+          if (payment.expenseId) {
+            deletedExp = await HomeExpense.findByIdAndDelete(payment.expenseId);
+          }
+          if (!deletedExp) {
+            const targetDate = dayjs(pDate).startOf("day").toDate();
+            const nextDay = dayjs(pDate).endOf("day").toDate();
+            deletedExp = await HomeExpense.findOneAndDelete({
+              creditCardId: card._id,
+              amount: pAmount,
+              category: "credit_card_bill",
+              date: { $gte: targetDate, $lte: nextDay },
+            });
+          }
+          // If paid via CC Loan, also remove the corresponding withdrawal from CCLoan
+          if (payment.paidFrom === "cc_loan") {
+            const ccAccount = payment.ccLoanId
+              ? await CCLoan.findById(payment.ccLoanId)
+              : await CCLoan.findOne({
+                  $or: [
+                    ...(deletedExp ? [{ "withdrawals.expenseId": deletedExp._id }] : []),
+                    { "withdrawals.amount": Number(pAmount) },
+                  ],
+                });
+            if (ccAccount) {
+              const wdIdx = ccAccount.withdrawals.findIndex(
+                (w) =>
+                  (deletedExp && w.expenseId && String(w.expenseId) === String(deletedExp._id)) ||
+                  (Number(w.amount) === Number(pAmount) && dayjs(w.date).isSame(dayjs(pDate), "day"))
+              );
+              if (wdIdx > -1) {
+                ccAccount.withdrawals.splice(wdIdx, 1);
+                await ccAccount.save();
+              }
+            }
+          }
         } catch (hErr) {
-          console.error("Failed to delete matching HomeExpense on CC bill payment delete:", hErr);
+          console.error("Failed to delete matching HomeExpense/CCLoan on CC bill payment delete:", hErr);
         }
 
         revertCardSettlementOnDelete(card, pAmount);
@@ -330,10 +359,62 @@ const addBillPayment = (cardId, paymentData) => {
       const paidFrom = paymentData.paidFrom || "bank_account";
       const notes = (paymentData.notes || "").trim();
 
+      let ccAccount = null;
+      if (paidFrom === "cc_loan") {
+        const loanId = paymentData.ccLoanId?._id || paymentData.ccLoanId;
+        ccAccount = loanId ? await CCLoan.findById(loanId) : await CCLoan.findOne();
+      }
+
+      // Sync to HomeExpense first so expenseId can be linked cleanly
+      let savedExpense = null;
+      try {
+        const HomeExpense = require("../models/HomeExpense");
+        const sourceLabel =
+          paidFrom === "home_cash"
+            ? "Home Cash"
+            : paidFrom === "cc_loan"
+            ? `CC Loan${ccAccount ? ` (${ccAccount.accountName})` : ""}`
+            : "Bank Account";
+
+        savedExpense = await HomeExpense.create({
+          description: `Credit Card Bill: ${card.cardName} (Ending ${card.last4Digits})`,
+          amount: totalAmount,
+          date: txDate,
+          category: "credit_card_bill",
+          paymentSource: paidFrom,
+          creditCardId: card._id,
+          ccLoanId: ccAccount?._id || undefined,
+          sourceTag: "direct",
+          notes: notes || `Bill payment from ${sourceLabel}`,
+        });
+      } catch (hErr) {
+        console.error("Failed to sync CC bill payment to HomeExpense:", hErr);
+      }
+
+      // If paid via CC Loan, record a withdrawal on the CC Loan account
+      if (paidFrom === "cc_loan" && ccAccount) {
+        try {
+          ccAccount.withdrawals.push({
+            date: txDate,
+            amount: totalAmount,
+            description: `CC Bill: ${card.cardName} (•••• ${card.last4Digits})`,
+            category: "credit_card_bill",
+            notes: notes || `Paid Credit Card bill from ${ccAccount.accountName}`,
+            expenseId: savedExpense?._id || undefined,
+            isRepaid: false,
+          });
+          await ccAccount.save();
+        } catch (loanErr) {
+          console.error("Failed to record CC Loan withdrawal on CC bill payment:", loanErr);
+        }
+      }
+
       card.billPayments.push({
         date: txDate,
         amount: totalAmount,
         paidFrom,
+        ccLoanId: ccAccount?._id || null,
+        expenseId: savedExpense?._id || null,
         notes,
       });
 
@@ -341,23 +422,6 @@ const addBillPayment = (cardId, paymentData) => {
       settleCardTransactionsWithPayment(card, totalAmount);
 
       await card.save();
-
-      // Sync to HomeExpense: Bill payment is paid from home_cash or bank_account, so it DOES affect net profit!
-      try {
-        const HomeExpense = require("../models/HomeExpense");
-        await HomeExpense.create({
-          description: `Credit Card Bill: ${card.cardName} (Ending ${card.last4Digits})`,
-          amount: totalAmount,
-          date: txDate,
-          category: "credit_card_bill",
-          paymentSource: paidFrom,
-          creditCardId: card._id,
-          sourceTag: "direct",
-          notes: notes || `Bill payment from ${paidFrom === "home_cash" ? "Home Cash" : "Bank Account"}`,
-        });
-      } catch (hErr) {
-        console.error("Failed to sync CC bill payment to HomeExpense:", hErr);
-      }
 
       resolve(card);
     } catch (err) {

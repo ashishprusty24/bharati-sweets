@@ -7,11 +7,12 @@ import {
   SaveOutlined, PlusOutlined, DeleteOutlined, WalletOutlined,
   BankOutlined, HomeOutlined, ShoppingCartOutlined,
   GiftOutlined, StarOutlined, ExperimentOutlined, TrophyOutlined, FileTextOutlined,
-  FundOutlined, ContactsOutlined, UserOutlined, SettingOutlined
+  FundOutlined, ContactsOutlined, UserOutlined, SettingOutlined, FilePdfOutlined
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import api from "../../services/api";
 import FestivalAnalyticsModal from "./components/FestivalAnalyticsModal";
+import { exportReportPDF, formatPdfCurrency } from "../../utils/pdfExport";
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -713,6 +714,111 @@ const DailyLedgerPage = () => {
     },
   ];
 
+  const handleDownloadPDF = () => {
+    const items = ledgerData.items || [];
+    const credits = (ledgerData.customerCredits || []).filter(
+      (c) => c.customerName || Number(c.amount) > 0
+    );
+    const sweets = (ledgerData.sweetProduction || []).filter(
+      (s) => s.sweetName || Number(s.kgMade) > 0 || Number(s.piecesSold) > 0
+    );
+    const totalCredits = credits.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+
+    const sections = [
+      {
+        heading: "Shop Expenses & Investments",
+        columns: [
+          { key: "idx", label: "#", width: 28 },
+          { key: "description", label: "Description", width: 215 },
+          { key: "type", label: "Type", width: 72 },
+          { key: "category", label: "Category", width: 105 },
+          { key: "mode", label: "Mode", width: 65 },
+          { key: "amount", label: "Amount", width: 90, align: "right" },
+        ],
+        rows: items.map((item, idx) => ({
+          idx: String(idx + 1),
+          description: item.description || "-",
+          type: item.type === "investment" ? "Investment" : "Expense",
+          category: LEDGER_CATEGORIES[item.category]?.label || item.category || "Other",
+          mode: item.paymentMode === "bank" ? "Bank" : "Cash",
+          amount: formatPdfCurrency(item.amount || 0),
+        })),
+        footerText: `Expenses: ${formatPdfCurrency(totals.totalExpenses)} | Investments: ${formatPdfCurrency(totals.totalInvestments)} | Total Outflows: ${formatPdfCurrency(totals.totalOutflows)}`,
+        emptyText: "No expense or investment rows recorded for this date.",
+      },
+    ];
+
+    if (credits.length > 0) {
+      sections.push({
+        heading: "Customer Credit (Bakki)",
+        columns: [
+          { key: "customerName", label: "Customer Name", width: 165 },
+          { key: "phone", label: "Phone", width: 105 },
+          { key: "notes", label: "Notes / Items", width: 205 },
+          { key: "amount", label: "Amount", width: 100, align: "right" },
+        ],
+        rows: credits.map((c) => ({
+          customerName: c.customerName || "-",
+          phone: c.phone || "-",
+          notes: c.notes || "-",
+          amount: formatPdfCurrency(c.amount || 0),
+        })),
+        footerText: `Total Credit (Bakki): ${formatPdfCurrency(totalCredits)}`,
+      });
+    }
+
+    if (sweets.length > 0) {
+      sections.push({
+        heading: "Sweet Production & Stock",
+        columns: [
+          { key: "sweetName", label: "Sweet Name", width: 175 },
+          { key: "kgMade", label: "Kg Made", width: 90, align: "right" },
+          { key: "piecesMade", label: "Pcs Made", width: 100, align: "right" },
+          { key: "piecesSold", label: "Pcs Sold", width: 100, align: "right" },
+          { key: "remaining", label: "Remaining", width: 110, align: "right" },
+        ],
+        rows: sweets.map((s) => {
+          const made = Number(s.piecesMade) || 0;
+          const sold = Number(s.piecesSold) || 0;
+          return {
+            sweetName: s.sweetName || "-",
+            kgMade: String(s.kgMade || 0),
+            piecesMade: String(made),
+            piecesSold: String(sold),
+            remaining: String(Math.max(0, made - sold)),
+          };
+        }),
+      });
+    }
+
+    exportReportPDF({
+      title: "Daily Shop Ledger Report",
+      subtitle: `Date: ${date.format("DD MMM YYYY (dddd)")}${ledgerData.festival ? ` | Festival: ${ledgerData.festival}` : ""}`,
+      filename: `daily-ledger-${date.format("YYYY-MM-DD")}.pdf`,
+      summaryItems: [
+        {
+          label: "Opening (Cash / Bank)",
+          value: `${formatPdfCurrency(ledgerData.openingBalance || 0)} / ${formatPdfCurrency(ledgerData.openingBankBalance || 0)}`,
+        },
+        {
+          label: "Closing (Cash / Bank)",
+          value: `${formatPdfCurrency(ledgerData.closingBalance || 0)} / ${formatPdfCurrency(ledgerData.closingBankBalance || 0)}`,
+        },
+        { label: "Total Expenses", value: formatPdfCurrency(totals.totalExpenses) },
+        { label: "Total Investments", value: formatPdfCurrency(totals.totalInvestments) },
+        {
+          label: "Sent to Home (C / B)",
+          value: `${formatPdfCurrency(totals.cashHome)} / ${formatPdfCurrency(totals.digitalHome)}`,
+        },
+        {
+          label: "Derived Total Sell",
+          value: totals.hasClosing ? formatPdfCurrency(totals.derivedTotalSell) : "Pending Closing",
+        },
+      ],
+      sections,
+    });
+  };
+
   return (
     <div>
       {/* HEADER */}
@@ -745,6 +851,13 @@ const DailyLedgerPage = () => {
                 format="DD MMM YYYY (ddd)"
                 style={{ flex: 1, height: 42, borderRadius: 10 }}
               />
+              <Button
+                icon={<FilePdfOutlined />}
+                onClick={handleDownloadPDF}
+                style={{ borderRadius: 10, height: 42, fontWeight: 600 }}
+              >
+                PDF
+              </Button>
               <Button
                 type="primary"
                 icon={<SaveOutlined />}
@@ -786,6 +899,20 @@ const DailyLedgerPage = () => {
               }}
             >
               🏆 Festival Intelligence (YoY)
+            </Button>
+
+            <Button
+              icon={<FilePdfOutlined />}
+              onClick={handleDownloadPDF}
+              style={{
+                height: 45,
+                borderRadius: 10,
+                fontWeight: 600,
+                borderColor: "#4a151b",
+                color: "#4a151b",
+              }}
+            >
+              Download PDF
             </Button>
 
             <DatePicker

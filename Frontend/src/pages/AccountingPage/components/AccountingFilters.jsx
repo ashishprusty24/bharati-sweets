@@ -1,6 +1,6 @@
 import React from "react";
 import { Select, DatePicker, Button, Typography, Space } from "antd";
-import { ReloadOutlined } from "@ant-design/icons";
+import { ReloadOutlined, FilePdfOutlined } from "@ant-design/icons";
 
 const { Text, Title } = Typography;
 const { RangePicker } = DatePicker;
@@ -11,6 +11,7 @@ const AccountingFilters = ({
   onTimeframeChange,
   onDateRangeChange,
   onRefresh,
+  onDownloadPDF,
 }) => {
   const timeframeOptions = [
     { value: "week", label: "This Week" },
@@ -62,6 +63,16 @@ const AccountingFilters = ({
           title="Refresh Data"
           style={{ background: "#4a151b", borderColor: "#4a151b" }}
         />
+
+        {onDownloadPDF && (
+          <Button
+            icon={<FilePdfOutlined />}
+            onClick={onDownloadPDF}
+            style={{ borderColor: "#4a151b", color: "#4a151b", fontWeight: 600 }}
+          >
+            Download PDF
+          </Button>
+        )}
       </Space>
     </div>
   );

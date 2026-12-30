@@ -5,7 +5,6 @@ import SalesChart from "./components/SalesChart";
 import ExpenseChart from "./components/ExpenseChart";
 import InvestmentPortfolio from "./components/InvestmentPortfolio";
 import PopularProducts from "./components/PopularProducts";
-import RecentEventOrders from "./components/RecentEventOrders";
 import QuickActions from "./components/QuickActions";
 
 import { Row, Col } from "antd";
@@ -45,15 +44,12 @@ const DashboardPage = () => {
       {/* Row 3: Investment Portfolio & Wealth Tracking */}
       <InvestmentPortfolio queryStr={queryStr} />
 
-      {/* Row 4: Top Selling Products, Recent Event Orders, Quick Actions */}
+      {/* Row 4: Top Selling Products & Quick Actions */}
       <Row gutter={[16, 16]}>
-        <Col xs={24} md={12} lg={8}>
+        <Col xs={24} lg={12}>
           <PopularProducts />
         </Col>
-        <Col xs={24} md={12} lg={8}>
-          <RecentEventOrders />
-        </Col>
-        <Col xs={24} lg={8}>
+        <Col xs={24} lg={12}>
           <QuickActions />
         </Col>
       </Row>

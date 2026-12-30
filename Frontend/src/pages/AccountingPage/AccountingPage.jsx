@@ -7,6 +7,7 @@ import {
   DownloadOutlined,
   CheckCircleOutlined,
   SafetyCertificateOutlined,
+  FilePdfOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import AccountingSummary from "./components/AccountingSummary";
@@ -14,6 +15,7 @@ import AccountingFilters from "./components/AccountingFilters";
 import AccountingCharts from "./components/AccountingCharts";
 import TransactionTable from "./components/TransactionTable";
 import api from "../../services/api";
+import { exportReportPDF, formatPdfCurrency } from "../../utils/pdfExport";
 
 const { Text, Title } = Typography;
 
@@ -133,6 +135,72 @@ const AccountingPage = () => {
     message.success("Financial report downloaded successfully!");
   };
 
+  const generateFinancialPDF = () => {
+    if (!financialData) {
+      message.warning("Financial data is still loading");
+      return;
+    }
+    const startDate = dateRange[0].format("DD MMM YYYY");
+    const endDate = dateRange[1].format("DD MMM YYYY");
+    const expTotal = Number(financialData.totalExpenses) || 0;
+    const expenseEntries = Object.entries(financialData.expenseDistribution || {});
+
+    exportReportPDF({
+      title: "Financial Performance & P&L Report",
+      subtitle: `Period: ${startDate} to ${endDate}`,
+      filename: `financial-report-${dateRange[0].format("YYYYMMDD")}-${dateRange[1].format("YYYYMMDD")}.pdf`,
+      summaryItems: [
+        { label: "Gross Revenue", value: formatPdfCurrency(financialData.totalRevenue || 0) },
+        {
+          label: "Daily Ledger Sales",
+          value: formatPdfCurrency(financialData.revenueDistribution?.ledger || 0),
+        },
+        {
+          label: "Event Orders Revenue",
+          value: formatPdfCurrency(financialData.revenueDistribution?.event || 0),
+        },
+        { label: "Operating Expenses", value: formatPdfCurrency(expTotal) },
+        { label: "Net Profit", value: formatPdfCurrency(financialData.netProfit || 0) },
+        { label: "Profit Margin", value: `${Number(financialData.profitMargin || 0).toFixed(2)}%` },
+      ],
+      sections: [
+        {
+          heading: "Expense Distribution by Category",
+          columns: [
+            { key: "category", label: "Category", width: 280 },
+            { key: "amount", label: "Amount", width: 170, align: "right" },
+            { key: "share", label: "Share %", width: 125, align: "right" },
+          ],
+          rows: expenseEntries.map(([cat, amt]) => ({
+            category: cat.replace(/_/g, " ").toUpperCase(),
+            amount: formatPdfCurrency(amt),
+            share: expTotal > 0 ? `${((Number(amt) / expTotal) * 100).toFixed(1)}%` : "0.0%",
+          })),
+          emptyText: "No expense categories recorded in this period.",
+        },
+        {
+          heading: "Transactions Ledger",
+          columns: [
+            { key: "date", label: "Date", width: 78 },
+            { key: "description", label: "Description", width: 195 },
+            { key: "category", label: "Category", width: 105 },
+            { key: "type", label: "Type", width: 82 },
+            { key: "amount", label: "Amount", width: 115, align: "right" },
+          ],
+          rows: (transactions || []).map((t) => ({
+            date: dayjs(t.date).format("DD MMM YYYY"),
+            description: t.description || "Transaction",
+            category: (t.category || "general").replace(/_/g, " "),
+            type: t.type === "revenue" ? "Revenue" : "Expense",
+            amount: `${t.type === "revenue" ? "+" : "-"}${formatPdfCurrency(t.amount || 0)}`,
+          })),
+          footerText: `Total Transactions: ${(transactions || []).length}`,
+          emptyText: "No transactions recorded for this period.",
+        },
+      ],
+    });
+  };
+
   return (
     <div>
       {/* Hero Banner with Filters */}
@@ -143,6 +211,7 @@ const AccountingPage = () => {
           onTimeframeChange={handleTimeframeChange}
           onDateRangeChange={handleDateRangeChange}
           onRefresh={fetchFinancialData}
+          onDownloadPDF={generateFinancialPDF}
         />
       </div>
 
@@ -249,14 +318,15 @@ const AccountingPage = () => {
                                 {dateRange[1]?.format("DD MMM YYYY")}
                               </Text>
 
-                              <div style={{ marginTop: 28 }}>
+                              <div style={{ marginTop: 28, display: "flex", gap: 10, flexWrap: "wrap" }}>
                                 <Button
                                   type="primary"
                                   size="large"
-                                  icon={<DownloadOutlined />}
-                                  block
-                                  onClick={generateFinancialReport}
+                                  icon={<FilePdfOutlined />}
+                                  onClick={generateFinancialPDF}
                                   style={{
+                                    flex: 1,
+                                    minWidth: 180,
                                     borderRadius: 12,
                                     height: 44,
                                     fontWeight: 600,
@@ -264,7 +334,21 @@ const AccountingPage = () => {
                                     border: "none",
                                   }}
                                 >
-                                  Export Full Audit Analysis (.TXT)
+                                  Download PDF Report
+                                </Button>
+                                <Button
+                                  size="large"
+                                  icon={<DownloadOutlined />}
+                                  onClick={generateFinancialReport}
+                                  style={{
+                                    borderRadius: 12,
+                                    height: 44,
+                                    fontWeight: 600,
+                                    borderColor: "#4a151b",
+                                    color: "#4a151b",
+                                  }}
+                                >
+                                  Export .TXT
                                 </Button>
                               </div>
                             </div>

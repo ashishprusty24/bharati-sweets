@@ -4,6 +4,7 @@ const Vendor = require("../models/Vendor");
 const Staff = require("../models/Staff");
 const CreditCard = require("../models/CreditCard");
 const CCLoan = require("../models/CCLoan");
+const DailyLedger = require("../models/DailyLedger");
 const {
   settleCardTransactionsWithPayment,
   revertCardSettlementOnDelete,
@@ -11,6 +12,94 @@ const {
 const dayjs = require("dayjs");
 
 const escapeRegex = (str = "") => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const recomputeLedgerTotals = (ledger) => {
+  const items = ledger.items || [];
+  const cashExpenseTotal = items
+    .filter((i) => (i.type === "expense" || i.type === "investment") && i.paymentMode !== "bank")
+    .reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  const bankExpenseTotal = items
+    .filter((i) => (i.type === "expense" || i.type === "investment") && i.paymentMode === "bank")
+    .reduce((s, i) => s + (Number(i.amount) || 0), 0);
+
+  ledger.totalExpenses = items
+    .filter((i) => i.type === "expense")
+    .reduce((s, i) => s + (Number(i.amount) || 0), 0);
+
+  ledger.cashSales = Math.max(
+    0,
+    Number(ledger.closingBalance || 0) +
+      cashExpenseTotal +
+      Number(ledger.cashToHome || 0) -
+      Number(ledger.openingBalance || 0) -
+      Number(ledger.otherIncome || 0)
+  );
+
+  ledger.digitalSales = Math.max(
+    0,
+    Number(ledger.closingBankBalance || 0) +
+      bankExpenseTotal +
+      Number(ledger.digitalToHome || 0) -
+      Number(ledger.openingBankBalance || 0)
+  );
+};
+
+// Two-way sync: recalculate DailyLedger cashToHome & digitalToHome from HomeExpense entries on that date
+const syncHomeIntakeToLedger = async (dateVal) => {
+  if (!dateVal) return;
+  try {
+    const dateStr = dayjs(dateVal).format("YYYY-MM-DD");
+    const targetDate = new Date(`${dateStr}T00:00:00.000Z`);
+    const endOfDay = new Date(`${dateStr}T23:59:59.999Z`);
+
+    const ledger = await DailyLedger.findOne({ date: targetDate });
+    if (!ledger) return;
+
+    const intakeEntries = await HomeExpense.find({
+      date: { $gte: targetDate, $lte: endOfDay },
+      category: { $regex: /^(home_intake|home intake|intake)$/i },
+    });
+
+    const cashToHome = intakeEntries
+      .filter((e) => e.paymentSource === "home_cash" || !e.paymentSource)
+      .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const digitalToHome = intakeEntries
+      .filter((e) => e.paymentSource === "bank_account")
+      .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+
+    ledger.cashToHome = cashToHome;
+    ledger.digitalToHome = digitalToHome;
+    recomputeLedgerTotals(ledger);
+    await ledger.save();
+  } catch (err) {
+    console.error("Two-way sync HomeIntake -> DailyLedger error:", err);
+  }
+};
+
+// Two-way sync: update or remove a DailyLedger item when its synced HomeExpense (staff_salary) is edited/deleted
+const syncLedgerStaffItemChange = async (exp, action = "update") => {
+  if (!exp?.ledgerItemId) return;
+  try {
+    const ledger = await DailyLedger.findOne({ "items._id": exp.ledgerItemId });
+    if (!ledger) return;
+
+    const idx = (ledger.items || []).findIndex((i) => String(i._id) === String(exp.ledgerItemId));
+    if (idx === -1) return;
+
+    if (action === "delete") {
+      ledger.items.splice(idx, 1);
+    } else {
+      ledger.items[idx].description = (exp.description || "").trim() || ledger.items[idx].description;
+      ledger.items[idx].amount = Number(exp.amount) || 0;
+      ledger.items[idx].paymentMode = exp.paymentSource === "bank_account" ? "bank" : "cash";
+    }
+
+    recomputeLedgerTotals(ledger);
+    await ledger.save();
+  } catch (err) {
+    console.error("Two-way sync StaffSalary -> DailyLedger error:", err);
+  }
+};
 
 const getHomeExpenses = (query = {}) => {
   return new Promise(async (resolve, reject) => {
@@ -144,10 +233,18 @@ const createHomeExpense = (data) => {
           if (card) {
             if (data.category === "credit_card_bill") {
               const billAmount = Number(data.amount) || 0;
+              const billPaidFrom =
+                data.paymentSource === "bank_account"
+                  ? "bank_account"
+                  : data.paymentSource === "cc_loan"
+                  ? "cc_loan"
+                  : "home_cash";
               card.billPayments.push({
                 date: data.date ? new Date(data.date) : new Date(),
                 amount: billAmount,
-                paidFrom: data.paymentSource === "bank_account" ? "bank_account" : "home_cash",
+                paidFrom: billPaidFrom,
+                ccLoanId: data.ccLoanId || null,
+                expenseId: saved._id,
                 notes: data.notes || data.description || "Bill payment from Home Expense",
               });
               settleCardTransactionsWithPayment(card, billAmount);
@@ -206,8 +303,10 @@ const createHomeExpense = (data) => {
         }
       }
 
-      // NOTE: Expenses are NOT synced to Daily Ledger.
-      // Expense module and Daily Ledger are kept completely separate per customer requirement.
+      // Two-way sync: if Home Intake was created from Expenses, update DailyLedger cashToHome/digitalToHome
+      if (isIntakeCategory(saved.category)) {
+        await syncHomeIntakeToLedger(saved.date);
+      }
 
       const populated = await HomeExpense.findById(saved._id)
         .populate("staffId", "name")
@@ -495,10 +594,18 @@ const updateHomeExpense = (id, data) => {
           if (newCard) {
             if (newCategory === "credit_card_bill") {
               const billAmount = Number(updated.amount) || 0;
+              const billPaidFrom =
+                updated.paymentSource === "bank_account"
+                  ? "bank_account"
+                  : updated.paymentSource === "cc_loan"
+                  ? "cc_loan"
+                  : "home_cash";
               newCard.billPayments.push({
                 date: updated.date ? new Date(updated.date) : new Date(),
                 amount: billAmount,
-                paidFrom: updated.paymentSource === "bank_account" ? "bank_account" : "home_cash",
+                paidFrom: billPaidFrom,
+                ccLoanId: updated.ccLoanId || null,
+                expenseId: updated._id,
                 notes: updated.notes || updated.description || "Bill payment from Home Expense",
               });
               settleCardTransactionsWithPayment(newCard, billAmount);
@@ -552,11 +659,20 @@ const updateHomeExpense = (id, data) => {
             if (card) {
               if (newCategory === "credit_card_bill") {
                 const bp = card.billPayments.find(
-                  (b) => Number(b.amount) === Number(oldExp.amount) && dayjs(b.date).isSame(dayjs(oldExp.date), "day")
+                  (b) => (b.expenseId && String(b.expenseId) === String(updated._id)) ||
+                    (Number(b.amount) === Number(oldExp.amount) && dayjs(b.date).isSame(dayjs(oldExp.date), "day"))
                 ) || card.billPayments.find((b) => Number(b.amount) === Number(oldExp.amount));
+                const billPaidFrom =
+                  updated.paymentSource === "bank_account"
+                    ? "bank_account"
+                    : updated.paymentSource === "cc_loan"
+                    ? "cc_loan"
+                    : "home_cash";
                 if (bp) {
                   bp.amount = Number(updated.amount) || 0;
-                  bp.paidFrom = updated.paymentSource === "bank_account" ? "bank_account" : "home_cash";
+                  bp.paidFrom = billPaidFrom;
+                  bp.ccLoanId = updated.ccLoanId || bp.ccLoanId;
+                  bp.expenseId = updated._id;
                   bp.notes = updated.notes || updated.description || bp.notes;
                   bp.date = updated.date ? new Date(updated.date) : bp.date;
                 } else {
@@ -564,7 +680,9 @@ const updateHomeExpense = (id, data) => {
                   card.billPayments.push({
                     date: updated.date ? new Date(updated.date) : new Date(),
                     amount: billAmount,
-                    paidFrom: updated.paymentSource === "bank_account" ? "bank_account" : "home_cash",
+                    paidFrom: billPaidFrom,
+                    ccLoanId: updated.ccLoanId || null,
+                    expenseId: updated._id,
                     notes: updated.notes || updated.description || "Bill payment from Home Expense",
                   });
                   settleCardTransactionsWithPayment(card, billAmount);
@@ -605,6 +723,17 @@ const updateHomeExpense = (id, data) => {
         console.error("Error syncing CreditCard on expense update:", ccErr);
       }
 
+      // Two-way sync back to DailyLedger for Home Intake & synced Staff Salary entries
+      if (isIntakeCategory(oldExp.category) || isIntakeCategory(updated.category)) {
+        await syncHomeIntakeToLedger(oldExp.date);
+        if (!dayjs(oldExp.date).isSame(dayjs(updated.date), "day")) {
+          await syncHomeIntakeToLedger(updated.date);
+        }
+      }
+      if (updated.ledgerItemId) {
+        await syncLedgerStaffItemChange(updated, "update");
+      }
+
       resolve(updated);
     } catch (err) {
       reject({ status: 400, message: err.message });
@@ -632,7 +761,9 @@ const deleteHomeExpense = (id) => {
           if (card) {
             if (exp.category === "credit_card_bill") {
               const bpIndex = card.billPayments.findIndex(
-                (b) => Number(b.amount) === Number(exp.amount)
+                (b) =>
+                  (b.expenseId && String(b.expenseId) === String(exp._id)) ||
+                  Number(b.amount) === Number(exp.amount)
               );
               if (bpIndex > -1) {
                 revertCardSettlementOnDelete(card, card.billPayments[bpIndex].amount);
@@ -706,6 +837,15 @@ const deleteHomeExpense = (id) => {
       }
 
       const result = await HomeExpense.findByIdAndDelete(id);
+
+      // Two-way sync back to DailyLedger on delete
+      if (isIntakeCategory(exp.category)) {
+        await syncHomeIntakeToLedger(exp.date);
+      }
+      if (exp.ledgerItemId) {
+        await syncLedgerStaffItemChange(exp, "delete");
+      }
+
       resolve(result);
     } catch (err) {
       reject({ status: 500, message: err.message });

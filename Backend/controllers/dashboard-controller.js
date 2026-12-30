@@ -805,6 +805,19 @@ const saveSipSplit = async (payload = {}) => {
   }
 };
 
+const deleteSipSplit = async (month) => {
+  try {
+    const cleanMonth = String(month || "").trim();
+    if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
+      throw { status: 400, message: "Valid month (YYYY-MM) is required" };
+    }
+    await SipSplit.findOneAndDelete({ month: cleanMonth });
+    return { success: true, month: cleanMonth };
+  } catch (err) {
+    throw { status: err.status || 400, message: err.message };
+  }
+};
+
 const getFinancialHealthData = async () => {
   try {
     const creditCards = await CreditCard.find();
@@ -826,4 +839,5 @@ module.exports = {
   getInvestmentsData,
   getSipSplits,
   saveSipSplit,
+  deleteSipSplit,
 };

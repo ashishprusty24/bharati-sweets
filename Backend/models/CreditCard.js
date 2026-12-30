@@ -18,9 +18,11 @@ const billPaymentSchema = new mongoose.Schema({
   amount: { type: Number, required: true },
   paidFrom: {
     type: String,
-    enum: ["home_cash", "bank_account"],
+    enum: ["home_cash", "bank_account", "cc_loan"],
     default: "home_cash",
   },
+  ccLoanId: { type: mongoose.Schema.Types.ObjectId, ref: "CCLoan", default: null },
+  expenseId: { type: mongoose.Schema.Types.ObjectId, ref: "HomeExpense", default: null },
   notes: { type: String, default: "" },
 });
 

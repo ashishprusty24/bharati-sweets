@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Modal, Form, Input, InputNumber, Select, Row, Col, Divider, Button } from "antd";
+import React, { useEffect, useState, useMemo } from "react";
+import { Modal, Form, Input, InputNumber, Select, AutoComplete, Row, Col, Divider, Button } from "antd";
 
 const { Option } = Select;
 
@@ -7,23 +7,44 @@ const VendorModal = ({ visible, item, vendorTypes, onCancel, onOk, loading }) =>
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
 
+  const typeAutoOptions = useMemo(() => {
+    const base = (vendorTypes || []).map((v) => ({
+      value: v.label,
+      rawValue: v.value,
+      label: v.label,
+    }));
+    return base;
+  }, [vendorTypes]);
+
   useEffect(() => {
     if (visible) {
       setSubmitting(false);
       if (item) {
-        form.setFieldsValue({ ...item, suppliedItems: item.suppliedItems || [] });
+        const matched = (vendorTypes || []).find((v) => v.value === item.type);
+        form.setFieldsValue({
+          ...item,
+          type: matched ? matched.label : (item.type || ""),
+          suppliedItems: item.suppliedItems || [],
+        });
       } else {
         form.resetFields();
       }
     }
-  }, [visible, item, form]);
+  }, [visible, item, form, vendorTypes]);
 
   const handleSubmit = async () => {
     if (submitting) return;
     try {
       const values = await form.validateFields();
+      const rawType = String(values.type || "").trim();
+      const matched = (vendorTypes || []).find(
+        (v) => v.label.toLowerCase() === rawType.toLowerCase() || v.value.toLowerCase() === rawType.toLowerCase()
+      );
       setSubmitting(true);
-      await onOk(values);
+      await onOk({
+        ...values,
+        type: matched ? matched.value : rawType,
+      });
     } catch (err) {
       console.error(err);
     } finally {
@@ -60,10 +81,15 @@ const VendorModal = ({ visible, item, vendorTypes, onCancel, onOk, loading }) =>
             </Form.Item>
           </Col>
           <Col span={12}>
-            <Form.Item name="type" label="Vendor Type" rules={[{ required: true }]}>
-              <Select placeholder="Select type">
-                {vendorTypes.map(v => <Option key={v.value} value={v.value}>{v.label}</Option>)}
-              </Select>
+            <Form.Item name="type" label="Vendor Type" rules={[{ required: true, message: "Select or enter vendor type" }]}>
+              <AutoComplete
+                allowClear
+                placeholder="Select, edit, or type vendor type..."
+                options={typeAutoOptions}
+                filterOption={(input, option) =>
+                  String(option?.label || "").toLowerCase().includes(input.toLowerCase())
+                }
+              />
             </Form.Item>
           </Col>
         </Row>

@@ -7,10 +7,11 @@ import {
 import {
   PlusOutlined, DeleteOutlined, CreditCardOutlined, DollarOutlined,
   WalletOutlined, BankOutlined, CheckCircleOutlined, ClockCircleOutlined,
-  EditOutlined, GiftOutlined, SearchOutlined
+  EditOutlined, GiftOutlined, SearchOutlined, FilePdfOutlined
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import api from "../../services/api";
+import { exportReportPDF, formatPdfCurrency } from "../../utils/pdfExport";
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -65,6 +66,8 @@ const CreditCardPage = () => {
   // Bill Payment Modal
   const [billModalVisible, setBillModalVisible] = useState(false);
   const [billCardId, setBillCardId] = useState(null);
+  const [billPaidFrom, setBillPaidFrom] = useState("home_cash");
+  const [ccLoans, setCcLoans] = useState([]);
   const [billForm] = Form.useForm();
 
   // Cashback Modal
@@ -101,9 +104,19 @@ const CreditCardPage = () => {
     }
   };
 
+  const fetchCcLoans = async () => {
+    try {
+      const data = await api.get("/cc-loans");
+      setCcLoans(data || []);
+    } catch (err) {
+      console.error("Failed to fetch CC loans", err);
+    }
+  };
+
   useEffect(() => {
     fetchCards();
     fetchSummary();
+    fetchCcLoans();
   }, []);
 
   // Submitting state
@@ -250,8 +263,13 @@ const CreditCardPage = () => {
 
   const openBillModal = (cardId) => {
     setBillCardId(cardId);
+    setBillPaidFrom("home_cash");
     billForm.resetFields();
-    billForm.setFieldsValue({ date: dayjs(), paidFrom: "home_cash" });
+    billForm.setFieldsValue({
+      date: dayjs(),
+      paidFrom: "home_cash",
+      ccLoanId: ccLoans[0]?._id,
+    });
     setBillModalVisible(true);
   };
 
@@ -665,12 +683,16 @@ const CreditCardPage = () => {
       {
         title: "Paid From",
         dataIndex: "paidFrom",
-        width: 140,
-        render: (src) => (
-          <Tag color={src === "home_cash" ? "#10b981" : "#6366f1"}>
-            {src === "home_cash" ? "🏠 Home Cash" : "🏦 Bank Account"}
-          </Tag>
-        ),
+        width: 150,
+        render: (src) => {
+          const map = {
+            home_cash: { color: "#10b981", label: "🏠 Home Cash" },
+            bank_account: { color: "#6366f1", label: "🏦 Bank Account" },
+            cc_loan: { color: "#0d7377", label: "🏦 CC Loan" },
+          };
+          const cfg = map[src] || map.bank_account;
+          return <Tag color={cfg.color}>{cfg.label}</Tag>;
+        },
       },
       {
         title: "Notes",
@@ -849,6 +871,149 @@ const CreditCardPage = () => {
     })),
   ];
 
+  const handleDownloadPDF = () => {
+    const selectedCard = activeTab !== "overview" ? cards.find((c) => c._id === activeTab) : null;
+    if (selectedCard) {
+      const txns = [...(selectedCard.transactions || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+      const bills = [...(selectedCard.billPayments || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+      const cashbacks = [...(selectedCard.cashbacks || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+      exportReportPDF({
+        title: `Credit Card Statement - ${selectedCard.cardName}`,
+        subtitle: `Card **** ${selectedCard.last4Digits} (${(selectedCard.cardType || "").toUpperCase()})`,
+        filename: `credit-card-${(selectedCard.cardName || "statement").toLowerCase().replace(/\s+/g, "-")}-${dayjs().format("YYYY-MM-DD")}.pdf`,
+        summaryItems: [
+          { label: "Current Outstanding", value: formatPdfCurrency(selectedCard.currentOutstanding || 0) },
+          { label: "Credit Limit", value: formatPdfCurrency(selectedCard.creditLimit || 0) },
+          { label: "Total Cashback", value: formatPdfCurrency(selectedCard.totalCashback || 0) },
+          { label: "Transactions", value: String(txns.length) },
+          { label: "Bill Payments", value: String(bills.length) },
+        ],
+        sections: [
+          {
+            heading: "Card Transactions",
+            columns: [
+              { key: "date", label: "Date", width: 72 },
+              { key: "description", label: "Description", width: 175 },
+              { key: "category", label: "Category", width: 105 },
+              { key: "status", label: "Status", width: 70 },
+              { key: "amount", label: "Amount", width: 85, align: "right" },
+              { key: "notes", label: "Notes", width: 68 },
+            ],
+            rows: txns.map((t) => ({
+              date: dayjs(t.date).format("DD MMM YYYY"),
+              description: t.description || "Card Expense",
+              category: getCategoryConfig(t.category).label,
+              status: t.isSettled ? "Settled" : "Pending",
+              amount: formatPdfCurrency(t.amount || 0),
+              notes: t.notes || "-",
+            })),
+            emptyText: "No transactions recorded for this card.",
+          },
+          {
+            heading: "Bill Payments",
+            columns: [
+              { key: "date", label: "Date", width: 95 },
+              { key: "paidFrom", label: "Paid From", width: 150 },
+              { key: "amount", label: "Amount", width: 120, align: "right" },
+              { key: "notes", label: "Notes", width: 210 },
+            ],
+            rows: bills.map((b) => ({
+              date: dayjs(b.date).format("DD MMM YYYY"),
+              paidFrom:
+                b.paidFrom === "home_cash"
+                  ? "Home Cash"
+                  : b.paidFrom === "cc_loan"
+                  ? "CC Loan"
+                  : "Bank Account",
+              amount: formatPdfCurrency(b.amount || 0),
+              notes: b.notes || "-",
+            })),
+            emptyText: "No bill payments recorded.",
+          },
+          {
+            heading: "Cashbacks & Rewards",
+            columns: [
+              { key: "date", label: "Date", width: 95 },
+              { key: "description", label: "Description", width: 170 },
+              { key: "status", label: "Status", width: 110 },
+              { key: "amount", label: "Amount", width: 100, align: "right" },
+              { key: "notes", label: "Notes", width: 100 },
+            ],
+            rows: cashbacks.map((cb) => ({
+              date: dayjs(cb.date).format("DD MMM YYYY"),
+              description: cb.description || "Card Cashback",
+              status: cb.isApplied ? "Applied to Bill" : "Active Credit",
+              amount: formatPdfCurrency(cb.amount || 0),
+              notes: cb.notes || "-",
+            })),
+            emptyText: "No cashback entries recorded.",
+          },
+        ],
+      });
+      return;
+    }
+
+    const totalLimit = cards.reduce((s, c) => s + (Number(c.creditLimit) || 0), 0);
+    exportReportPDF({
+      title: "Credit Cards Overview Report",
+      subtitle: `Active Cards: ${cards.length} | Filtered Transactions: ${filteredOverviewTxns.length}`,
+      filename: `credit-cards-overview-${dayjs().format("YYYY-MM-DD")}.pdf`,
+      summaryItems: [
+        { label: "Total Outstanding", value: formatPdfCurrency(totalOutstanding) },
+        { label: "Combined Limit", value: formatPdfCurrency(totalLimit) },
+        { label: "Total Cashback", value: formatPdfCurrency(totalCashback) },
+        { label: "Total Cards", value: String(cards.length) },
+        { label: "Shown Transactions", value: String(filteredOverviewTxns.length) },
+      ],
+      sections: [
+        {
+          heading: "Cards Summary",
+          columns: [
+            { key: "cardName", label: "Card Name", width: 155 },
+            { key: "digits", label: "Last 4", width: 65 },
+            { key: "type", label: "Network", width: 75 },
+            { key: "outstanding", label: "Outstanding", width: 100, align: "right" },
+            { key: "limit", label: "Credit Limit", width: 95, align: "right" },
+            { key: "cashback", label: "Cashback", width: 85, align: "right" },
+          ],
+          rows: cards.map((c) => ({
+            cardName: c.cardName || "-",
+            digits: c.last4Digits ? `**** ${c.last4Digits}` : "-",
+            type: (c.cardType || "").toUpperCase() || "-",
+            outstanding: formatPdfCurrency(c.currentOutstanding || 0),
+            limit: formatPdfCurrency(c.creditLimit || 0),
+            cashback: formatPdfCurrency(c.totalCashback || 0),
+          })),
+          emptyText: "No credit cards added yet.",
+        },
+        {
+          heading: "Transactions Ledger",
+          columns: [
+            { key: "date", label: "Date", width: 72 },
+            { key: "cardName", label: "Card", width: 115 },
+            { key: "description", label: "Description", width: 145 },
+            { key: "category", label: "Category", width: 95 },
+            { key: "status", label: "Status", width: 68 },
+            { key: "amount", label: "Amount", width: 80, align: "right" },
+          ],
+          rows: filteredOverviewTxns.map((t) => ({
+            date: dayjs(t.date).format("DD MMM YYYY"),
+            cardName: `${t.cardName || "-"} (${t.last4Digits || ""})`,
+            description: t.description || "Card Expense",
+            category: getCategoryConfig(t.category).label,
+            status: t.isSettled ? "Settled" : "Pending",
+            amount: formatPdfCurrency(t.amount || 0),
+          })),
+          footerText: `Transactions Shown: ${filteredOverviewTxns.length} | Total Shown Spend: ${formatPdfCurrency(
+            filteredOverviewTxns.reduce((s, t) => s + (Number(t.amount) || 0), 0)
+          )}`,
+          emptyText: "No transactions match the current filter.",
+        },
+      ],
+    });
+  };
+
   return (
     <div style={{ padding: "0 8px" }}>
       {/* HEADER */}
@@ -860,15 +1025,25 @@ const CreditCardPage = () => {
           </Title>
           <Text type="secondary" style={{ fontSize: "12px" }}>Track spending across all cards. Bill payments debit from Home/Bank, not daily sales.</Text>
         </div>
-        <Button
-          type="primary"
-          size="large"
-          icon={<PlusOutlined />}
-          onClick={() => { setEditingCard(null); cardForm.resetFields(); cardForm.setFieldsValue({ cardType: "visa" }); setCardModalVisible(true); }}
-          style={{ borderRadius: 10, height: 45, padding: "0 24px" }}
-        >
-          Add Card
-        </Button>
+        <Space wrap>
+          <Button
+            size="large"
+            icon={<FilePdfOutlined />}
+            onClick={handleDownloadPDF}
+            style={{ borderRadius: 10, height: 45, fontWeight: 600, borderColor: "#4a151b", color: "#4a151b" }}
+          >
+            Download PDF
+          </Button>
+          <Button
+            type="primary"
+            size="large"
+            icon={<PlusOutlined />}
+            onClick={() => { setEditingCard(null); cardForm.resetFields(); cardForm.setFieldsValue({ cardType: "visa" }); setCardModalVisible(true); }}
+            style={{ borderRadius: 10, height: 45, padding: "0 24px" }}
+          >
+            Add Card
+          </Button>
+        </Space>
       </div>
 
       {/* TABS */}
@@ -990,11 +1165,35 @@ const CreditCardPage = () => {
             </Col>
           </Row>
           <Form.Item name="paidFrom" label="Paid From" rules={[{ required: true }]}>
-            <Select>
+            <Select
+              onChange={(val) => {
+                setBillPaidFrom(val);
+                if (val === "cc_loan" && !billForm.getFieldValue("ccLoanId") && ccLoans.length > 0) {
+                  billForm.setFieldsValue({ ccLoanId: ccLoans[0]._id });
+                }
+              }}
+            >
               <Option value="home_cash">🏠 Home Cash</Option>
               <Option value="bank_account">🏦 Bank Account</Option>
+              <Option value="cc_loan">🏦 CC Loan (Cash Credit)</Option>
             </Select>
           </Form.Item>
+          {billPaidFrom === "cc_loan" && (
+            <Form.Item
+              name="ccLoanId"
+              label="Select CC Loan Account"
+              rules={[{ required: true, message: "Please select a CC Loan account" }]}
+              extra="This will record a withdrawal on the selected CC Loan account and settle this card bill."
+            >
+              <Select placeholder="Choose CC Loan account">
+                {ccLoans.map((acc) => (
+                  <Option key={acc._id} value={acc._id}>
+                    {acc.accountName} — {acc.bankName} (•••• {acc.accountNumber})
+                  </Option>
+                ))}
+              </Select>
+            </Form.Item>
+          )}
           <Form.Item name="notes" label="Notes (Optional)">
             <Input.TextArea rows={2} placeholder="e.g., July bill payment" />
           </Form.Item>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Card, Typography, Row, Col, Tag, Button, Table, Space, Progress, Tooltip, Spin, Grid, Modal, Input, InputNumber, Select, DatePicker, message } from "antd";
+import { Card, Typography, Row, Col, Tag, Button, Table, Space, Progress, Tooltip, Spin, Grid, Modal, Input, InputNumber, Select, AutoComplete, DatePicker, Popconfirm, message } from "antd";
 import {
   FundOutlined,
   PlusOutlined,
@@ -31,7 +31,7 @@ const TYPE_CONFIG = {
   Other: { color: "default", bg: "#f8fafc", text: "#475569", icon: "📋", label: "Other Asset" },
 };
 
-const SIP_CATEGORIES = ["SIP", "Mutual Fund", "Gold SIP", "RD / FD", "PPF / LIC", "Other"];
+const DEFAULT_SIP_CATEGORIES = ["SIP", "Mutual Fund", "Gold SIP", "RD / FD", "PPF / LIC", "Other"];
 
 const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
   const screens = useBreakpoint();
@@ -56,6 +56,22 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
   const [splitNotes, setSplitNotes] = useState("");
   const [loadingSplit, setLoadingSplit] = useState(false);
   const [savingSplit, setSavingSplit] = useState(false);
+  const [customCategories, setCustomCategories] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("bharati_sip_categories") || "[]");
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const sipCategoryOptions = Array.from(
+    new Set([
+      ...DEFAULT_SIP_CATEGORIES,
+      ...customCategories,
+      ...splitRows.map((r) => (r.category || "").trim()).filter(Boolean),
+    ])
+  ).map((c) => ({ value: c, label: c }));
 
   useEffect(() => {
     if (sipMonthlySummary.length > 0 && !sipMonthlySummary.some((m) => m.month === selectedSipMonth)) {
@@ -105,10 +121,24 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
   };
 
   const handleSaveSplit = async () => {
-    const validRows = splitRows.filter((r) => r.name && r.name.trim() && Number(r.amount) > 0);
+    const validRows = splitRows
+      .filter((r) => r.name && r.name.trim() && Number(r.amount) > 0)
+      .map((r) => ({
+        ...r,
+        name: r.name.trim(),
+        category: (r.category || "").trim() || "SIP",
+      }));
     if (validRows.length === 0) {
       message.warning("Add at least one SIP plan with a name and amount");
       return;
+    }
+    const newCustoms = validRows
+      .map((r) => r.category)
+      .filter((c) => c && !DEFAULT_SIP_CATEGORIES.includes(c));
+    if (newCustoms.length > 0) {
+      const merged = Array.from(new Set([...customCategories, ...newCustoms]));
+      setCustomCategories(merged);
+      localStorage.setItem("bharati_sip_categories", JSON.stringify(merged));
     }
     setSavingSplit(true);
     try {
@@ -123,6 +153,22 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
       refetch();
     } catch (err) {
       message.error(err.message || "Failed to save SIP split");
+    } finally {
+      setSavingSplit(false);
+    }
+  };
+
+  const handleDeleteSplit = async () => {
+    setSavingSplit(true);
+    try {
+      await api.delete(`/dashboard/sip-splits/${splitMonth.format("YYYY-MM")}`);
+      message.success(`Cleared SIP split for ${splitMonth.format("MMMM YYYY")}`);
+      setSplitRows([{ name: "", category: "SIP", amount: null, notes: "" }]);
+      setSplitNotes("");
+      setSplitModalOpen(false);
+      refetch();
+    } catch (err) {
+      message.error(err.message || "Failed to clear SIP split");
     } finally {
       setSavingSplit(false);
     }
@@ -854,19 +900,21 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
                   />
                 </Col>
                 <Col xs={12} sm={6}>
-                  <Select
-                    value={row.category || "SIP"}
+                  <AutoComplete
+                    allowClear
+                    value={row.category}
+                    placeholder="Type or select category"
                     style={{ width: "100%" }}
+                    options={sipCategoryOptions}
+                    filterOption={(input, option) =>
+                      String(option?.value || "").toLowerCase().includes(input.toLowerCase())
+                    }
                     onChange={(val) => {
                       const next = [...splitRows];
-                      next[idx] = { ...next[idx], category: val };
+                      next[idx] = { ...next[idx], category: val || "" };
                       setSplitRows(next);
                     }}
-                  >
-                    {SIP_CATEGORIES.map((c) => (
-                      <Option key={c} value={c}>{c}</Option>
-                    ))}
-                  </Select>
+                  />
                 </Col>
                 <Col xs={10} sm={7}>
                   <InputNumber
@@ -894,14 +942,26 @@ const InvestmentPortfolio = ({ queryStr = "period=from_corrected" }) => {
               </Row>
             ))}
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-              <Button
-                type="dashed"
-                icon={<PlusOutlined />}
-                onClick={() => setSplitRows([...splitRows, { name: "", category: "SIP", amount: null, notes: "" }])}
-              >
-                Add SIP Row
-              </Button>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+              <Space wrap>
+                <Button
+                  type="dashed"
+                  icon={<PlusOutlined />}
+                  onClick={() => setSplitRows([...splitRows, { name: "", category: "SIP", amount: null, notes: "" }])}
+                >
+                  Add SIP Row
+                </Button>
+                <Popconfirm
+                  title="Clear all saved splits for this month?"
+                  onConfirm={handleDeleteSplit}
+                  okText="Clear"
+                  okButtonProps={{ danger: true }}
+                >
+                  <Button danger size="small" type="text">
+                    Reset Month Split
+                  </Button>
+                </Popconfirm>
+              </Space>
               {modalRemaining > 0 && (
                 <Button
                   size="small"

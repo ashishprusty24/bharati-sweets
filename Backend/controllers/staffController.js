@@ -32,6 +32,7 @@ const updateStaff = (id, data) => {
           name: data.name,
           position: data.position,
           contact: data.contact,
+          payType: data.payType === "daily" ? "daily" : "monthly",
           salary: Number(data.salary) || 0,
         },
         { new: true, runValidators: true }

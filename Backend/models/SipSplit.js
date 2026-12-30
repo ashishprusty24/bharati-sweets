@@ -5,7 +5,7 @@ const sipAllocationSchema = new mongoose.Schema({
   amount: { type: Number, required: true, min: 0 },
   category: {
     type: String,
-    enum: ["Mutual Fund", "Gold SIP", "RD / FD", "PPF / LIC", "SIP", "Other"],
+    trim: true,
     default: "SIP",
   },
   notes: { type: String, default: "" },

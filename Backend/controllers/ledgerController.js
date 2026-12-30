@@ -3,6 +3,7 @@ const HomeExpense = require("../models/HomeExpense");
 const HomeIntakeSetting = require("../models/HomeIntakeSetting");
 const Vendor = require("../models/Vendor");
 const CustomerCredit = require("../models/CustomerCredit");
+const Staff = require("../models/Staff");
 const dayjs = require("dayjs");
 
 const isIntakeCategory = (cat = "") => {
@@ -139,9 +140,9 @@ const getLedgerByDate = (date) => {
           ledger.openingBalance = prevClosingCash;
           ledger.openingBankBalance = prevClosingBank;
         }
-        // Auto-populate if not already set manually
-        if (!ledger.cashToHome && cashHomeIntake > 0) ledger.cashToHome = cashHomeIntake;
-        if (!ledger.digitalToHome && bankHomeIntake > 0) ledger.digitalToHome = bankHomeIntake;
+        // Always sync DailyLedger cashToHome / digitalToHome with HomeExpense intake entries
+        ledger.cashToHome = cashHomeIntake;
+        ledger.digitalToHome = bankHomeIntake;
       }
 
       // Compute derived sell from the formula:
@@ -479,56 +480,74 @@ const saveLedger = (date, payload) => {
       try {
         const endOfDay = dayjs(date).endOf("day").toDate();
 
-        // 1. Sync Cash to Home
+        // 1. Sync Cash to Home (keep single canonical intake row for that day so Expenses & Ledger match 1:1)
+        const existingCashIntakes = await HomeExpense.find({
+          date: { $gte: targetDate, $lte: endOfDay },
+          category: { $regex: /^(home_intake|home intake|intake)$/i },
+          paymentSource: "home_cash",
+        }).sort({ createdAt: 1 });
+
         if (Number(cashToHome) > 0) {
-          await HomeExpense.findOneAndUpdate(
-            {
-              date: { $gte: targetDate, $lte: endOfDay },
+          if (existingCashIntakes.length > 0) {
+            await HomeExpense.findByIdAndUpdate(existingCashIntakes[0]._id, {
+              date: targetDate,
+              description: existingCashIntakes[0].description || "Cash taken home from shop",
+              amount: Number(cashToHome),
               category: "home_intake",
               paymentSource: "home_cash",
-            },
-            {
+              sourceTag: "direct",
+            });
+            if (existingCashIntakes.length > 1) {
+              const extraIds = existingCashIntakes.slice(1).map((e) => e._id);
+              await HomeExpense.deleteMany({ _id: { $in: extraIds } });
+            }
+          } else {
+            await HomeExpense.create({
               date: targetDate,
               description: "Cash taken home from shop",
               amount: Number(cashToHome),
               category: "home_intake",
               paymentSource: "home_cash",
               sourceTag: "direct",
-            },
-            { upsert: true, new: true }
-          );
-        } else {
-          await HomeExpense.deleteMany({
-            date: { $gte: targetDate, $lte: endOfDay },
-            category: "home_intake",
-            paymentSource: "home_cash",
-          });
+            });
+          }
+        } else if (existingCashIntakes.length > 0) {
+          await HomeExpense.deleteMany({ _id: { $in: existingCashIntakes.map((e) => e._id) } });
         }
 
         // 2. Sync Digital to Home
+        const existingBankIntakes = await HomeExpense.find({
+          date: { $gte: targetDate, $lte: endOfDay },
+          category: { $regex: /^(home_intake|home intake|intake)$/i },
+          paymentSource: "bank_account",
+        }).sort({ createdAt: 1 });
+
         if (Number(digitalToHome) > 0) {
-          await HomeExpense.findOneAndUpdate(
-            {
-              date: { $gte: targetDate, $lte: endOfDay },
+          if (existingBankIntakes.length > 0) {
+            await HomeExpense.findByIdAndUpdate(existingBankIntakes[0]._id, {
+              date: targetDate,
+              description: existingBankIntakes[0].description || "Digital funds transferred to home",
+              amount: Number(digitalToHome),
               category: "home_intake",
               paymentSource: "bank_account",
-            },
-            {
+              sourceTag: "direct",
+            });
+            if (existingBankIntakes.length > 1) {
+              const extraIds = existingBankIntakes.slice(1).map((e) => e._id);
+              await HomeExpense.deleteMany({ _id: { $in: extraIds } });
+            }
+          } else {
+            await HomeExpense.create({
               date: targetDate,
               description: "Digital funds transferred to home",
               amount: Number(digitalToHome),
               category: "home_intake",
               paymentSource: "bank_account",
               sourceTag: "direct",
-            },
-            { upsert: true, new: true }
-          );
-        } else {
-          await HomeExpense.deleteMany({
-            date: { $gte: targetDate, $lte: endOfDay },
-            category: "home_intake",
-            paymentSource: "bank_account",
-          });
+            });
+          }
+        } else if (existingBankIntakes.length > 0) {
+          await HomeExpense.deleteMany({ _id: { $in: existingBankIntakes.map((e) => e._id) } });
         }
       } catch (intakeErr) {
         console.error("Home intake sync error in ledgerController:", intakeErr);
@@ -596,6 +615,7 @@ const saveLedger = (date, payload) => {
         };
 
         const staffItems = savedItems.filter(isStaffItem);
+        const allStaffDocs = staffItems.length > 0 ? await Staff.find().lean() : [];
         const currentStaffItemIds = [];
 
         for (const item of staffItems) {
@@ -604,6 +624,11 @@ const saveLedger = (date, payload) => {
 
           const itemIdStr = String(item._id || "");
           currentStaffItemIds.push(itemIdStr);
+
+          const descLower = item.description.trim().toLowerCase();
+          const matchedStaff = allStaffDocs.find(
+            (s) => s.name && descLower.includes(s.name.trim().toLowerCase())
+          );
 
           await HomeExpense.findOneAndUpdate(
             {
@@ -617,6 +642,7 @@ const saveLedger = (date, payload) => {
               paymentSource: item.paymentMode === "bank" ? "bank_account" : "home_cash",
               sourceTag: "daily_ledger",
               ledgerItemId: itemIdStr,
+              ...(matchedStaff ? { staffId: matchedStaff._id } : {}),
               notes: `Auto-synced from Daily Ledger (${dayjs(targetDate).format("DD MMM YYYY")})`,
             },
             { upsert: true, new: true }
